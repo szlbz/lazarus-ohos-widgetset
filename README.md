@@ -1,10 +1,18 @@
 ohos使用极度大佬的fpc补丁（https://github.com/axcom/fpc4ohos)  
 为方便编写ohos程序，特创建了一个ohos专用的widgetset  
 
-ohos fpc补丁的基线版本：c334a68d71957b5c263eb9765dc1b49f0a4c11c3  
+开发环境：
+- ohos fpc补丁的基线版本：c334a68d71957b5c263eb9765dc1b49f0a4c11c3  
 提交时间：2026-12-02 23:43:15 +01:00  
 https://gitlab.com/freepascal.org/fpc/source/-/tree/c334a68d71957b5c263eb9765dc1b49f0a4c11c3
+
+- lazarus 4.8
 ---
+
+### ohos widgetset使用
+- 首先给fpcsrc打补丁  
+- 将lcl拷贝到lazarus目录，然后重构lazarus
+
 这是在鸿蒙开发板（Purple Pi OH）截图：  
 <img width="1920" height="1080" alt="00-启动页-SQLite增删改查" src="https://github.com/user-attachments/assets/203c4082-5321-46eb-b06a-ec829d47ee73" />
 <img width="1920" height="1080" alt="01-第1页-标签与输入控件" src="https://github.com/user-attachments/assets/adb2c573-5310-4ed9-a8e9-2a5d14dd68a6" />
