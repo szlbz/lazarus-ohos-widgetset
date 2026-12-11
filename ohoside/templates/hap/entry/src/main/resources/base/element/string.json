@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LCL OHOS demo module"
+    },
+    {
+      "name": "entry_ability_desc",
+      "value": "LCL OHOS demo ability"
+    },
+    {
+      "name": "entry_ability_label",
+      "value": "LCL Demo"
+    }
+  ]
+}
