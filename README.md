@@ -9,7 +9,7 @@ https://gitlab.com/freepascal.org/fpc/source/-/tree/c334a68d71957b5c263eb9765dc1
 - lazarus 4.8
 ---
 
-**ohos widgetset使用**
+**ohos widgetset安装：**
 - 首先给fpcsrc打补丁  
 - 将lcl拷贝到lazarus目录，然后重构lazarus
 
