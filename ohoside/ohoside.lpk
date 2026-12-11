@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <PathDelim Value="\"/>
+    <Name Value="ohoside"/>
+    <Type Value="DesignTime"/>
+    <AddToProjectUsesSection Value="False"/>
+    <Author Value="秋风 (QQ:315795176)"/>
+    <Description Value="Lazarus OHOS 后端配套 IDE 扩展：新建 OHOS 应用项目 + 项目菜单中的编译打包部署助手"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <PathDelim Value="\"/>
+      <SearchPaths>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)\$(LCLWidgetType)"/>
+      </SearchPaths>
+      <Parsing>
+        <SyntaxOptions>
+          <UseAnsiStrings Value="False"/>
+        </SyntaxOptions>
+      </Parsing>
+    </CompilerOptions>
+    <Version Minor="1"/>
+    <Files Count="5">
+      <Item1>
+        <Filename Value="ohosideutils.pas"/>
+        <UnitName Value="ohosideutils"/>
+      </Item1>
+      <Item2>
+        <Filename Value="ohosproject.pas"/>
+        <UnitName Value="ohosproject"/>
+      </Item2>
+      <Item3>
+        <Filename Value="ohoshelperform.pas"/>
+        <UnitName Value="ohoshelperform"/>
+      </Item3>
+      <Item4>
+        <Filename Value="ohosfinalizer.pas"/>
+        <UnitName Value="ohosfinalizer"/>
+      </Item4>
+      <Item5>
+        <Filename Value="ohosideregister.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="ohosideregister"/>
+      </Item5>
+    </Files>
+    <RequiredPkgs Count="5">
+      <Item1>
+        <PackageName Value="BuildIntf"/>
+      </Item1>
+      <Item2>
+        <PackageName Value="IDEIntf"/>
+      </Item2>
+      <Item3>
+        <PackageName Value="LCL"/>
+      </Item3>
+      <Item4>
+        <PackageName Value="LazUtils"/>
+      </Item4>
+      <Item5>
+        <PackageName Value="FCL"/>
+      </Item5>
+    </RequiredPkgs>
+    <UsageOptions>
+      <UnitPath Value="$(PkgOutDir)"/>
+    </UsageOptions>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+  </Package>
+</CONFIG>
