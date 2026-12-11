@@ -6,6 +6,9 @@ ohos使用极度大佬的fpc补丁（https://github.com/axcom/fpc4ohos)
 - ohos fpc补丁的基线版本：c334a68d71957b5c263eb9765dc1b49f0a4c11c3  
 提交时间：2026-12-02 23:43:15 +01:00  
 https://gitlab.com/freepascal.org/fpc/source/-/tree/c334a68d71957b5c263eb9765dc1b49f0a4c11c3
+```
+patch.exe -p1 -d C:\xxx\fpcsrc < ohos-all.patch
+```
 
 - lazarus 4.8
 
