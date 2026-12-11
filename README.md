@@ -10,8 +10,8 @@ https://gitlab.com/freepascal.org/fpc/source/-/tree/c334a68d71957b5c263eb9765dc1
 patch.exe -p1 -d C:\xxx\fpcsrc < ohos-all.patch
 ```
 
-- lazarus 4.8
-https://gitlab.com/freepascal.org/lazarus/lazarus/-/archive/lazarus_4_8/lazarus-lazarus_4_8.zip?ref_type=tags
+- lazarus 4.8  
+https://gitlab.com/freepascal.org/lazarus/lazarus/-/archive/lazarus_4_8/lazarus-lazarus_4_8.zip?ref_type=tags  
 
 ---
 
