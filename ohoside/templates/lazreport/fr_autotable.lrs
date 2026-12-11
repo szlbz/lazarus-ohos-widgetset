@@ -1,0 +1,21 @@
+LazarusResources.Add('TAUTOTABLEFORM','FORMDATA',[
+  'TPF0'#14'TAUTOTABLEFORM'#13'AUTOTABLEFORM'#4'Left'#3'0'#2#6'Height'#3#172#0#3
+  +'Top'#2')'#5'Width'#3'\'#1#11'BorderStyle'#7#8'bsDialog'#7'Caption'#6#15#229
+  +#141#149#229#133#131#230#160#188#230#139#134#229#136#134#12'ClientHeight'#3
+  +#172#0#11'ClientWidth'#3'\'#1#13'DesignTimePPI'#3#144#0#8'OnCreate'#7#10'For'
+  +'mCreate'#8'Position'#7#14'poScreenCenter'#0#6'TLabel'#6'Label1'#23'AnchorSi'
+  +'deRight.Control'#7#5'Edit1'#4'Left'#2'x'#6'Height'#2#24#3'Top'#2#23#5'Width'
+  +#2'$'#7'Anchors'#11#5'akTop'#7'akRight'#0#7'Caption'#6#6#232#161#140#230#149
+  +#176#0#0#6'TLabel'#6'Label2'#23'AnchorSideRight.Control'#7#5'Edit2'#4'Left'#2
+  +'x'#6'Height'#2#24#3'Top'#2'='#5'Width'#2'$'#7'Anchors'#11#5'akTop'#7'akRigh'
+  +'t'#0#7'Caption'#6#6#229#136#151#230#149#176#0#0#5'TEdit'#5'Edit1'#4'Left'#3
+  +#156#0#6'Height'#2' '#3'Top'#2#19#5'Width'#2'E'#8'TabOrder'#2#0#4'Text'#6#1
+  +'1'#0#0#5'TEdit'#5'Edit2'#4'Left'#3#156#0#6'Height'#2' '#3'Top'#2'='#5'Width'
+  +#2'E'#8'TabOrder'#2#1#4'Text'#6#1'1'#0#0#7'TButton'#7'Button1'#4'Left'#2'z'#6
+  +'Height'#2''''#3'Top'#2'f'#5'Width'#2#127#7'Caption'#6#6#231#161#174#229#174
+  +#154#11'ModalResult'#2#1#8'TabOrder'#2#2#0#0#7'TUpDown'#7'UpDown1'#4'Left'#3
+  +#225#0#6'Height'#2' '#3'Top'#2#19#5'Width'#2#23#9'Associate'#7#5'Edit1'#3'Mi'
+  +'n'#2#1#8'Position'#2#1#8'TabOrder'#2#3#0#0#7'TUpDown'#7'UpDown2'#4'Left'#3
+  +#225#0#6'Height'#2' '#3'Top'#2'='#5'Width'#2#23#9'Associate'#7#5'Edit2'#3'Mi'
+  +'n'#2#1#8'Position'#2#1#8'TabOrder'#2#4#0#0#0
+]);

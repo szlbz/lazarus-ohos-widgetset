@@ -1,0 +1,200 @@
+LazarusResources.Add('TfrEditorForm','FORMDATA',[
+  'TPF0'#13'TfrEditorForm'#12'frEditorForm'#4'Left'#3#170#1#6'Height'#3#180#1#3
+  +'Top'#3#253#0#5'Width'#3'M'#2#11'HelpContext'#2#11#13'ActiveControl'#7#6'Pan'
+  +'el3'#7'Caption'#6#11'Text editor'#12'ClientHeight'#3#180#1#11'ClientWidth'#3
+  +'M'#2#10'Font.Color'#7#7'clBlack'#10'KeyPreview'#9#12'OnCloseQuery'#7#14'For'
+  +'mCloseQuery'#8'OnCreate'#7#10'FormCreate'#9'OnKeyDown'#7#11'FormKeyDown'#6
+  +'OnShow'#7#8'FormShow'#8'Position'#7#14'poScreenCenter'#8'ShowHint'#9#10'LCL'
+  +'Version'#6#3'1.7'#0#6'TPanel'#6'Panel2'#4'Left'#2#0#6'Height'#2'4'#3'Top'#3
+  +#128#1#5'Width'#3'M'#2#5'Align'#7#8'alBottom'#8'AutoSize'#9#10'BevelOuter'#7
+  +#6'bvNone'#12'ClientHeight'#2'4'#11'ClientWidth'#3'M'#2#11'FullRepaint'#8#8
+  +'TabOrder'#2#0#0#7'TButton'#7'Button1'#21'AnchorSideTop.Control'#7#6'Panel2'
+  +#23'AnchorSideRight.Control'#7#7'Button2'#4'Left'#3#219#1#6'Height'#2'('#3'T'
+  +'op'#2#4#5'Width'#2'&'#11'HelpContext'#2'('#7'Anchors'#11#7'akRight'#8'akBot'
+  +'tom'#0#8'AutoSize'#9#20'BorderSpacing.Around'#2#6#25'BorderSpacing.InnerBor'
+  +'der'#2#4#7'Caption'#6#2'Ok'#7'Default'#9#11'ModalResult'#2#1#8'TabOrder'#2#0
+  +#0#0#7'TButton'#7'Button2'#21'AnchorSideTop.Control'#7#6'Panel2'#23'AnchorSi'
+  +'deRight.Control'#7#6'Panel2'#20'AnchorSideRight.Side'#7#9'asrBottom'#4'Left'
+  +#3#7#2#6'Height'#2'('#3'Top'#2#4#5'Width'#2'@'#11'HelpContext'#2'2'#7'Anchor'
+  +'s'#11#7'akRight'#8'akBottom'#0#8'AutoSize'#9#20'BorderSpacing.Around'#2#6#25
+  +'BorderSpacing.InnerBorder'#2#4#6'Cancel'#9#7'Caption'#6#6'Cancel'#11'ModalR'
+  +'esult'#2#2#8'TabOrder'#2#1#0#0#7'TButton'#7'Button3'#22'AnchorSideLeft.Cont'
+  +'rol'#7#6'Panel2'#21'AnchorSideTop.Control'#7#6'Panel2'#4'Left'#2#6#6'Height'
+  +#2'('#3'Top'#2#4#5'Width'#2'G'#11'HelpContext'#2'<'#7'Anchors'#11#6'akLeft'#8
+  +'akBottom'#0#8'AutoSize'#9#20'BorderSpacing.Around'#2#6#25'BorderSpacing.Inn'
+  +'erBorder'#2#4#7'Caption'#6#9'&Variable'#7'OnClick'#7#12'Button3Click'#8'Tab'
+  +'Order'#2#2#0#0#7'TButton'#7'Button4'#22'AnchorSideLeft.Control'#7#7'Button3'
+  +#19'AnchorSideLeft.Side'#7#9'asrBottom'#21'AnchorSideTop.Control'#7#6'Panel2'
+  +#4'Left'#2'S'#6'Height'#2'('#3'Top'#2#4#5'Width'#2'G'#11'HelpContext'#2'F'#7
+  +'Anchors'#11#6'akLeft'#8'akBottom'#0#8'AutoSize'#9#20'BorderSpacing.Around'#2
+  +#6#25'BorderSpacing.InnerBorder'#2#4#7'Caption'#6#9'&DB field'#7'OnClick'#7
+  +#12'Button4Click'#8'TabOrder'#2#3#0#0#7'TButton'#7'Button5'#22'AnchorSideLef'
+  +'t.Control'#7#7'Button6'#19'AnchorSideLeft.Side'#7#9'asrBottom'#21'AnchorSid'
+  +'eTop.Control'#7#6'Panel2'#4'Left'#3#242#0#6'Height'#2'('#3'Top'#2#4#5'Width'
+  +#2'B'#11'HelpContext'#2'n'#7'Anchors'#11#6'akLeft'#8'akBottom'#0#8'AutoSize'
+  +#9#20'BorderSpacing.Around'#2#6#25'BorderSpacing.InnerBorder'#2#4#7'Caption'
+  +#6#7'&Format'#7'OnClick'#7#12'Button5Click'#8'TabOrder'#2#4#0#0#7'TButton'#7
+  +'Button6'#22'AnchorSideLeft.Control'#7#7'Button4'#19'AnchorSideLeft.Side'#7#9
+  +'asrBottom'#21'AnchorSideTop.Control'#7#6'Panel2'#4'Left'#3#160#0#6'Height'#2
+  +'('#3'Top'#2#4#5'Width'#2'L'#11'HelpContext'#2'F'#7'Anchors'#11#6'akLeft'#8
+  +'akBottom'#0#8'AutoSize'#9#20'BorderSpacing.Around'#2#6#25'BorderSpacing.Inn'
+  +'erBorder'#2#4#7'Caption'#6#8'Function'#7'OnClick'#7#12'Button6Click'#8'TabO'
+  +'rder'#2#5#0#0#0#6'TPanel'#11'ScriptPanel'#4'Left'#2#0#6'Height'#3#152#0#3'T'
+  +'op'#3#232#0#5'Width'#3'M'#2#5'Align'#7#8'alBottom'#10'BevelOuter'#7#6'bvNon'
+  +'e'#12'ClientHeight'#3#152#0#11'ClientWidth'#3'M'#2#11'FullRepaint'#8#8'TabO'
+  +'rder'#2#1#0#6'TLabel'#6'Label2'#4'Left'#2#4#6'Height'#2#20#3'Top'#2#0#5'Wid'
+  +'th'#2'&'#7'Caption'#6#7'S&cript'#11'ParentColor'#8#0#0#244#8'TSynEdit'#2'M2'
+  +#4'Left'#2#0#6'Height'#3#136#0#3'Top'#2#16#5'Width'#3'M'#2#5'Align'#7#8'alBo'
+  +'ttom'#7'Anchors'#11#5'akTop'#6'akLeft'#7'akRight'#8'akBottom'#0#11'Font.Hei'
+  +'ght'#2#242#9'Font.Name'#6#7'courier'#10'Font.Pitch'#7#7'fpFixed'#12'Font.Qu'
+  +'ality'#7#16'fqNonAntialiased'#11'ParentColor'#8#10'ParentFont'#8#8'TabOrder'
+  +#2#0#7'OnEnter'#7#7'M1Enter'#23'BookMarkOptions.Xoffset'#2#2#12'Gutter.Color'
+  +#4#135#154#207#0#12'Gutter.Width'#2'7'#19'Gutter.MouseActions'#14#1#10'Click'
+  +'Count'#7#5'ccAny'#8'ClickDir'#7#6'cdDown'#7'Command'#7#20'emcOnMainGutterCl'
+  +'ick'#0#1#6'Button'#7#7'mbRight'#7'Command'#7#14'emcContextMenu'#0#0#17'Righ'
+  +'tGutter.Width'#2#0#24'RightGutter.MouseActions'#14#1#10'ClickCount'#7#5'ccA'
+  +'ny'#8'ClickDir'#7#6'cdDown'#7'Command'#7#20'emcOnMainGutterClick'#0#1#6'But'
+  +'ton'#7#7'mbRight'#7'Command'#7#14'emcContextMenu'#0#0#11'Highlighter'#7#10
+  +'SynPasSyn1'#10'Keystrokes'#14#1#7'Command'#7#4'ecUp'#8'ShortCut'#2'&'#0#1#7
+  +'Command'#7#7'ecSelUp'#8'ShortCut'#3'& '#0#1#7'Command'#7#10'ecScrollUp'#8'S'
+  +'hortCut'#3'&@'#0#1#7'Command'#7#6'ecDown'#8'ShortCut'#2'('#0#1#7'Command'#7
+  +#9'ecSelDown'#8'ShortCut'#3'( '#0#1#7'Command'#7#12'ecScrollDown'#8'ShortCut'
+  +#3'(@'#0#1#7'Command'#7#6'ecLeft'#8'ShortCut'#2'%'#0#1#7'Command'#7#9'ecSelL'
+  +'eft'#8'ShortCut'#3'% '#0#1#7'Command'#7#10'ecWordLeft'#8'ShortCut'#3'%@'#0#1
+  +#7'Command'#7#13'ecSelWordLeft'#8'ShortCut'#3'%`'#0#1#7'Command'#7#7'ecRight'
+  +#8'ShortCut'#2''''#0#1#7'Command'#7#10'ecSelRight'#8'ShortCut'#3''' '#0#1#7
+  ,'Command'#7#11'ecWordRight'#8'ShortCut'#3'''@'#0#1#7'Command'#7#14'ecSelWord'
+  +'Right'#8'ShortCut'#3'''`'#0#1#7'Command'#7#10'ecPageDown'#8'ShortCut'#2'"'#0
+  +#1#7'Command'#7#13'ecSelPageDown'#8'ShortCut'#3'" '#0#1#7'Command'#7#12'ecPa'
+  +'geBottom'#8'ShortCut'#3'"@'#0#1#7'Command'#7#15'ecSelPageBottom'#8'ShortCut'
+  +#3'"`'#0#1#7'Command'#7#8'ecPageUp'#8'ShortCut'#2'!'#0#1#7'Command'#7#11'ecS'
+  +'elPageUp'#8'ShortCut'#3'! '#0#1#7'Command'#7#9'ecPageTop'#8'ShortCut'#3'!@'
+  +#0#1#7'Command'#7#12'ecSelPageTop'#8'ShortCut'#3'!`'#0#1#7'Command'#7#11'ecL'
+  +'ineStart'#8'ShortCut'#2'$'#0#1#7'Command'#7#14'ecSelLineStart'#8'ShortCut'#3
+  +'$ '#0#1#7'Command'#7#11'ecEditorTop'#8'ShortCut'#3'$@'#0#1#7'Command'#7#14
+  +'ecSelEditorTop'#8'ShortCut'#3'$`'#0#1#7'Command'#7#9'ecLineEnd'#8'ShortCut'
+  +#2'#'#0#1#7'Command'#7#12'ecSelLineEnd'#8'ShortCut'#3'# '#0#1#7'Command'#7#14
+  +'ecEditorBottom'#8'ShortCut'#3'#@'#0#1#7'Command'#7#17'ecSelEditorBottom'#8
+  +'ShortCut'#3'#`'#0#1#7'Command'#7#12'ecToggleMode'#8'ShortCut'#2'-'#0#1#7'Co'
+  +'mmand'#7#6'ecCopy'#8'ShortCut'#3'-@'#0#1#7'Command'#7#7'ecPaste'#8'ShortCut'
+  +#3'- '#0#1#7'Command'#7#12'ecDeleteChar'#8'ShortCut'#2'.'#0#1#7'Command'#7#5
+  +'ecCut'#8'ShortCut'#3'. '#0#1#7'Command'#7#16'ecDeleteLastChar'#8'ShortCut'#2
+  +#8#0#1#7'Command'#7#16'ecDeleteLastChar'#8'ShortCut'#3#8' '#0#1#7'Command'#7
+  +#16'ecDeleteLastWord'#8'ShortCut'#3#8'@'#0#1#7'Command'#7#6'ecUndo'#8'ShortC'
+  +'ut'#4#8#128#0#0#0#1#7'Command'#7#6'ecRedo'#8'ShortCut'#4#8#160#0#0#0#1#7'Co'
+  +'mmand'#7#11'ecLineBreak'#8'ShortCut'#2#13#0#1#7'Command'#7#11'ecSelectAll'#8
+  +'ShortCut'#3'A@'#0#1#7'Command'#7#6'ecCopy'#8'ShortCut'#3'C@'#0#1#7'Command'
+  +#7#13'ecBlockIndent'#8'ShortCut'#3'I`'#0#1#7'Command'#7#11'ecLineBreak'#8'Sh'
+  +'ortCut'#3'M@'#0#1#7'Command'#7#12'ecInsertLine'#8'ShortCut'#3'N@'#0#1#7'Com'
+  +'mand'#7#12'ecDeleteWord'#8'ShortCut'#3'T@'#0#1#7'Command'#7#15'ecBlockUnind'
+  +'ent'#8'ShortCut'#3'U`'#0#1#7'Command'#7#7'ecPaste'#8'ShortCut'#3'V@'#0#1#7
+  +'Command'#7#5'ecCut'#8'ShortCut'#3'X@'#0#1#7'Command'#7#12'ecDeleteLine'#8'S'
+  +'hortCut'#3'Y@'#0#1#7'Command'#7#11'ecDeleteEOL'#8'ShortCut'#3'Y`'#0#1#7'Com'
+  +'mand'#7#6'ecUndo'#8'ShortCut'#3'Z@'#0#1#7'Command'#7#6'ecRedo'#8'ShortCut'#3
+  +'Z`'#0#1#7'Command'#7#13'ecGotoMarker0'#8'ShortCut'#3'0@'#0#1#7'Command'#7#13
+  +'ecGotoMarker1'#8'ShortCut'#3'1@'#0#1#7'Command'#7#13'ecGotoMarker2'#8'Short'
+  +'Cut'#3'2@'#0#1#7'Command'#7#13'ecGotoMarker3'#8'ShortCut'#3'3@'#0#1#7'Comma'
+  +'nd'#7#13'ecGotoMarker4'#8'ShortCut'#3'4@'#0#1#7'Command'#7#13'ecGotoMarker5'
+  +#8'ShortCut'#3'5@'#0#1#7'Command'#7#13'ecGotoMarker6'#8'ShortCut'#3'6@'#0#1#7
+  +'Command'#7#13'ecGotoMarker7'#8'ShortCut'#3'7@'#0#1#7'Command'#7#13'ecGotoMa'
+  +'rker8'#8'ShortCut'#3'8@'#0#1#7'Command'#7#13'ecGotoMarker9'#8'ShortCut'#3'9'
+  +'@'#0#1#7'Command'#7#12'ecSetMarker0'#8'ShortCut'#3'0`'#0#1#7'Command'#7#12
+  +'ecSetMarker1'#8'ShortCut'#3'1`'#0#1#7'Command'#7#12'ecSetMarker2'#8'ShortCu'
+  +'t'#3'2`'#0#1#7'Command'#7#12'ecSetMarker3'#8'ShortCut'#3'3`'#0#1#7'Command'
+  +#7#12'ecSetMarker4'#8'ShortCut'#3'4`'#0#1#7'Command'#7#12'ecSetMarker5'#8'Sh'
+  +'ortCut'#3'5`'#0#1#7'Command'#7#12'ecSetMarker6'#8'ShortCut'#3'6`'#0#1#7'Com'
+  +'mand'#7#12'ecSetMarker7'#8'ShortCut'#3'7`'#0#1#7'Command'#7#12'ecSetMarker8'
+  +#8'ShortCut'#3'8`'#0#1#7'Command'#7#12'ecSetMarker9'#8'ShortCut'#3'9`'#0#1#7
+  +'Command'#7#14'ecNormalSelect'#8'ShortCut'#3'N`'#0#1#7'Command'#7#14'ecColum'
+  +'nSelect'#8'ShortCut'#3'C`'#0#1#7'Command'#7#12'ecLineSelect'#8'ShortCut'#3
+  +'L`'#0#1#7'Command'#7#5'ecTab'#8'ShortCut'#2#9#0#1#7'Command'#7#10'ecShiftTa'
+  +'b'#8'ShortCut'#3#9' '#0#1#7'Command'#7#14'ecMatchBracket'#8'ShortCut'#3'B`'
+  +#0#0#12'MouseActions'#14#1#9'ShiftMask'#11#7'ssShift'#5'ssAlt'#0#8'ClickDir'
+  +#7#6'cdDown'#7'Command'#7#18'emcStartSelections'#9'MoveCaret'#9#0#1#5'Shift'
+  +#11#7'ssShift'#0#9'ShiftMask'#11#7'ssShift'#5'ssAlt'#0#8'ClickDir'#7#6'cdDow'
+  +'n'#7'Command'#7#18'emcStartSelections'#9'MoveCaret'#9#6'Option'#2#1#0#1#5'S'
+  +'hift'#11#5'ssAlt'#0#9'ShiftMask'#11#7'ssShift'#5'ssAlt'#0#8'ClickDir'#7#6'c'
+  +'dDown'#7'Command'#7#24'emcStartColumnSelections'#9'MoveCaret'#9#0#1#5'Shift'
+  +#11#7'ssShift'#5'ssAlt'#0#9'ShiftMask'#11#7'ssShift'#5'ssAlt'#0#8'ClickDir'#7
+  +#6'cdDown'#7'Command'#7#24'emcStartColumnSelections'#9'MoveCaret'#9#6'Option'
+  +#2#1#0#1#6'Button'#7#7'mbRight'#7'Command'#7#14'emcContextMenu'#0#1#10'Click'
+  +'Count'#7#8'ccDouble'#8'ClickDir'#7#6'cdDown'#7'Command'#7#13'emcSelectWord'
+  +#9'MoveCaret'#9#0#1#10'ClickCount'#7#8'ccTriple'#8'ClickDir'#7#6'cdDown'#7'C'
+  +'ommand'#7#13'emcSelectLine'#9'MoveCaret'#9#0#1#10'ClickCount'#7#6'ccQuad'#8
+  +'ClickDir'#7#6'cdDown'#7'Command'#7#13'emcSelectPara'#9'MoveCaret'#9#0#1#6'B'
+  +'utton'#7#8'mbMiddle'#8'ClickDir'#7#6'cdDown'#7'Command'#7#17'emcPasteSelect'
+  +'ion'#9'MoveCaret'#9#0#1#5'Shift'#11#6'ssCtrl'#0#9'ShiftMask'#11#7'ssShift'#5
+  +'ssAlt'#6'ssCtrl'#0#7'Command'#7#12'emcMouseLink'#0#0#16'MouseTextActions'#14
+  +#0#15'MouseSelActions'#14#1#8'ClickDir'#7#6'cdDown'#7'Command'#7#16'emcStart'
+  +'DragMove'#0#0#13'Lines.Strings'#1#6#5'Begin'#6#13'  a:=''ttttt";'#6#8'  b:='
+  ,'20;'#6#13'  if b>0 then'#6#9'   c:=25;'#6#3'End'#0#19'VisibleSpecialChars'
+  +#11#8'vscSpace'#12'vscTabAtLast'#0#26'SelectedColor.BackPriority'#2'2'#26'Se'
+  +'lectedColor.ForePriority'#2'2'#27'SelectedColor.FramePriority'#2'2'#26'Sele'
+  +'ctedColor.BoldPriority'#2'2'#28'SelectedColor.ItalicPriority'#2'2'#31'Selec'
+  +'tedColor.UnderlinePriority'#2'2'#31'SelectedColor.StrikeOutPriority'#2'2'#21
+  +'BracketHighlightStyle'#7#8'sbhsBoth'#28'BracketMatchColor.Background'#7#6'c'
+  +'lNone'#28'BracketMatchColor.Foreground'#7#6'clNone'#23'BracketMatchColor.St'
+  +'yle'#11#6'fsBold'#0#26'FoldedCodeColor.Background'#7#6'clNone'#26'FoldedCod'
+  +'eColor.Foreground'#7#6'clGray'#26'FoldedCodeColor.FrameColor'#7#6'clGray'#25
+  +'MouseLinkColor.Background'#7#6'clNone'#25'MouseLinkColor.Foreground'#7#6'cl'
+  +'Blue'#29'LineHighlightColor.Background'#7#6'clNone'#29'LineHighlightColor.F'
+  +'oreground'#7#6'clNone'#0#244#18'TSynGutterPartList'#0#0#15'TSynGutterMarks'
+  +#0#8'AutoSize'#8#5'Width'#2#22#12'MouseActions'#14#0#0#0#20'TSynGutterLineNu'
+  +'mber'#0#5'Width'#2#17#12'MouseActions'#14#0#21'MarkupInfo.Background'#7#6'c'
+  +'lNone'#21'MarkupInfo.Foreground'#7#6'clNone'#10'DigitCount'#2#2#30'ShowOnly'
+  +'LineNumbersMultiplesOf'#2#1#9'ZeroStart'#8#12'LeadingZeros'#8#0#0#17'TSynGu'
+  +'tterChanges'#0#5'Width'#2#4#12'MouseActions'#14#0#13'ModifiedColor'#4#252
+  +#233#0#0#10'SavedColor'#7#7'clGreen'#0#0#19'TSynGutterSeparator'#0#5'Width'#2
+  +#2#12'MouseActions'#14#0#21'MarkupInfo.Background'#7#7'clWhite'#21'MarkupInf'
+  +'o.Foreground'#7#6'clGray'#0#0#21'TSynGutterCodeFolding'#0#12'MouseActions'
+  +#14#1#6'Button'#7#7'mbRight'#7'Command'#7#22'emcCodeFoldContextMenu'#0#1#9'S'
+  +'hiftMask'#11#7'ssShift'#0#6'Button'#7#8'mbMiddle'#10'ClickCount'#7#5'ccAny'
+  +#8'ClickDir'#7#6'cdDown'#7'Command'#7#18'emcCodeFoldCollaps'#0#1#5'Shift'#11
+  +#7'ssShift'#0#9'ShiftMask'#11#7'ssShift'#0#6'Button'#7#8'mbMiddle'#10'ClickC'
+  +'ount'#7#5'ccAny'#8'ClickDir'#7#6'cdDown'#7'Command'#7#18'emcCodeFoldCollaps'
+  +#6'Option'#2#1#0#1#10'ClickCount'#7#5'ccAny'#8'ClickDir'#7#6'cdDown'#7'Comma'
+  +'nd'#7#7'emcNone'#0#0#21'MarkupInfo.Background'#7#7'clWhite'#21'MarkupInfo.F'
+  +'oreground'#7#6'clGray'#20'MouseActionsExpanded'#14#1#10'ClickCount'#7#5'ccA'
+  +'ny'#8'ClickDir'#7#6'cdDown'#7'Command'#7#18'emcCodeFoldCollaps'#0#0#21'Mous'
+  +'eActionsCollapsed'#14#1#5'Shift'#11#6'ssCtrl'#0#9'ShiftMask'#11#6'ssCtrl'#0
+  +#10'ClickCount'#7#5'ccAny'#8'ClickDir'#7#6'cdDown'#7'Command'#7#17'emcCodeFo'
+  +'ldExpand'#0#1#9'ShiftMask'#11#6'ssCtrl'#0#10'ClickCount'#7#5'ccAny'#8'Click'
+  +'Dir'#7#6'cdDown'#7'Command'#7#17'emcCodeFoldExpand'#6'Option'#2#1#0#0#0#0#0
+  +#0#0#6'TPanel'#9'MemoPanel'#4'Left'#2#0#6'Height'#3#185#0#3'Top'#2'&'#5'Widt'
+  +'h'#3'M'#2#5'Align'#7#8'alClient'#10'BevelOuter'#7#6'bvNone'#12'ClientHeight'
+  +#3#185#0#11'ClientWidth'#3'M'#2#11'FullRepaint'#8#8'TabOrder'#2#2#0#5'TMemo'
+  +#2'M1'#22'AnchorSideLeft.Control'#7#9'MemoPanel'#21'AnchorSideTop.Control'#7
+  +#6'Label1'#18'AnchorSideTop.Side'#7#9'asrBottom'#23'AnchorSideRight.Control'
+  +#7#9'MemoPanel'#20'AnchorSideRight.Side'#7#9'asrBottom'#24'AnchorSideBottom.'
+  +'Control'#7#9'MemoPanel'#21'AnchorSideBottom.Side'#7#9'asrBottom'#4'Left'#2#0
+  +#6'Height'#3#153#0#3'Top'#2' '#5'Width'#3'M'#2#7'Anchors'#11#5'akTop'#6'akLe'
+  +'ft'#7'akRight'#8'akBottom'#0#7'OnEnter'#7#7'M1Enter'#9'OnKeyDown'#7#9'M1Key'
+  +'Down'#10'ScrollBars'#7#10'ssAutoBoth'#8'TabOrder'#2#0#8'WordWrap'#8#0#0#6'T'
+  +'Label'#6'Label1'#22'AnchorSideLeft.Control'#7#9'MemoPanel'#21'AnchorSideTop'
+  +'.Control'#7#9'MemoPanel'#4'Left'#2#6#6'Height'#2#20#3'Top'#2#6#5'Width'#2'('
+  +#20'BorderSpacing.Around'#2#6#7'Caption'#6#5'&Memo'#11'ParentColor'#8#0#0#0#9
+  +'TSplitter'#8'Splitter'#6'Cursor'#7#8'crVSplit'#4'Left'#2#0#6'Height'#2#9#3
+  +'Top'#3#223#0#5'Width'#3'M'#2#5'Align'#7#8'alBottom'#7'Anchors'#11#6'akLeft'
+  +#8'akBottom'#0#7'Beveled'#9#12'ResizeAnchor'#7#8'akBottom'#11'ResizeStyle'#7
+  +#6'rsLine'#0#0#6'TPanel'#6'Panel3'#22'AnchorSideLeft.Control'#7#5'Owner'#21
+  +'AnchorSideTop.Control'#7#5'Owner'#23'AnchorSideRight.Control'#7#5'Owner'#4
+  +'Left'#2#0#6'Height'#2'&'#3'Top'#2#0#5'Width'#3'M'#2#5'Align'#7#5'alTop'#8'A'
+  +'utoSize'#9#10'BevelOuter'#7#9'bvLowered'#12'ClientHeight'#2'&'#11'ClientWid'
+  +'th'#3'M'#2#11'FullRepaint'#8#8'TabOrder'#2#4#0#9'TCheckBox'#3'CB1'#19'Ancho'
+  +'rSideLeft.Side'#7#9'asrBottom'#21'AnchorSideTop.Control'#7#6'Panel3'#4'Left'
+  +#2#7#6'Height'#2#24#3'Top'#2#7#5'Width'#2'>'#11'HelpContext'#2'P'#20'BorderS'
+  +'pacing.Around'#2#6#7'Caption'#6#7'&Script'#7'OnClick'#7#8'CB1Click'#8'TabOr'
+  +'der'#2#0#0#0#9'TCheckBox'#3'CB2'#22'AnchorSideLeft.Control'#7#3'CB1'#19'Anc'
+  +'horSideLeft.Side'#7#9'asrBottom'#21'AnchorSideTop.Control'#7#6'Panel3'#4'Le'
+  +'ft'#2'K'#6'Height'#2#24#3'Top'#2#7#5'Width'#2'K'#11'HelpContext'#2'Z'#20'Bo'
+  +'rderSpacing.Around'#2#6#7'Caption'#6#9'&Big font'#7'OnClick'#7#8'CB2Click'#8
+  +'TabOrder'#2#1#0#0#9'TCheckBox'#3'CB3'#22'AnchorSideLeft.Control'#7#3'CB2'#19
+  +'AnchorSideLeft.Side'#7#9'asrBottom'#21'AnchorSideTop.Control'#7#6'Panel3'#4
+  +'Left'#3#156#0#6'Height'#2#24#3'Top'#2#7#5'Width'#2'_'#11'HelpContext'#2'd'
+  ,#20'BorderSpacing.Around'#2#6#7'Caption'#6#10'&Word wrap'#7'OnClick'#7#8'CB3'
+  +'Click'#8'TabOrder'#2#2#0#0#0#10'TSynPasSyn'#10'SynPasSyn1'#13'DefaultFilter'
+  +#6#27'(TSynHighlighterAttributes)'#7'Enabled'#8#19'AsmAttri.Foreground'#4'M'
+  +#178'X'#0#23'CommentAttri.Foreground'#4'Bg'#205#0#22'NumberAttri.Foreground'
+  +#7#5'clRed'#22'StringAttri.Foreground'#4'4X'#232#0#12'CompilerMode'#7#9'pcmD'
+  +'elphi'#14'NestedComments'#8#4'left'#3#228#0#3'top'#3#192#0#0#0#0
+]);

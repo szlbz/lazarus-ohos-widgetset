@@ -1,0 +1,7 @@
+LazarusResources.Add('TfrFloatWindow','FORMDATA',[
+  'TPF0'#14'TfrFloatWindow'#13'frFloatWindow'#4'Left'#3'j'#1#6'Height'#2'='#3'T'
+  +'op'#3#195#0#5'Width'#3#213#0#18'HorzScrollBar.Page'#3#212#0#18'VertScrollBa'
+  +'r.Page'#2'<'#11'BorderStyle'#7#12'bsToolWindow'#7'Caption'#6#13'frFloatWind'
+  +'ow'#9'FormStyle'#7#11'fsStayOnTop'#9'OnDestroy'#7#11'FormDestroy'#6'OnShow'
+  +#7#8'FormShow'#8'ShowHint'#9#10'LCLVersion'#6#6'0.9.29'#0#0
+]);
