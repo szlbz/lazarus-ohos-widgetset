@@ -1,5 +1,5 @@
 ohos使用极度大佬的fpc补丁（https://github.com/axcom/fpc4ohos)  
-为方便编写ohos程序，特创建了一个ohos专用的widgetset  
+lazarus原有的widgetset只适合windown、linux和Macos，虽然鸿蒙可以通过Qt5Pas使用Qt，但对Qt版本有要求，且Qt还存在许可授权的风险，特创建了一个鸿蒙系统专用的widgetset  
 
 ---
 **开发环境：**  
