@@ -1,4 +1,4 @@
-ohos使用极度大佬的fpc补丁（https://github.com/axcom/fpc4ohos）  
+ohos使用极度大佬的fpc补丁（https://github.com/axcom/fpc4ohos)  
 为方便编写ohos程序，特创建了一个ohos专用的widgetset  
 
 **ohos fpc补丁的基线版本：c334a68d71957b5c263eb9765dc1b49f0a4c11c3**  
