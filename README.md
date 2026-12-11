@@ -3,7 +3,7 @@ lazarus原有的widgetset只适合windows、linux和Macos，虽然鸿蒙可以�
 
 ---
 **开发环境：**  
-本仓库提供的fpc ohos补丁没用极度大佬提供的基线版，使用这个提交时间：2026-12-02 23:43:15 +01:00版本   
+本仓库提供的fpc ohos补丁没用极度大佬提供的基线版，使用比较新的FPC（这个提交时间：2026-12-02 23:43:15 +01:00版本）   
 - ohos fpc补丁的基线版本：c334a68d71957b5c263eb9765dc1b49f0a4c11c3  
 https://gitlab.com/freepascal.org/fpc/source/-/tree/c334a68d71957b5c263eb9765dc1b49f0a4c11c3
 ```
