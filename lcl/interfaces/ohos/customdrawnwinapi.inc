@@ -2742,6 +2742,8 @@ function TCDWidgetSet.GetClientRect(handle : HWND; var ARect : TRect) : Boolean;
 var
   lObject: TObject;
   lCDWinControl: TCDWinControl;
+  Bars: TCDScrollBars;
+  HBar, VBar: TScrollBar;
 begin
   {$ifdef VerboseCDWinAPI}
   DebugLn(Format('[WinAPI GetClientRect] Handle=%x', [Handle]));
@@ -2769,6 +2771,22 @@ begin
       begin
         ARect := Bounds(0, 0, lCDWinControl.WinControl.Width,
           lCDWinControl.WinControl.Height);
+        { Hosted scrollbars are LCL children painted inside the client
+          rect. LCL computes scroll Page from ClientHeight/ClientWidth
+          assuming non-client bars; leaving them in makes Page too large
+          on every scrolling control and the last row unreachable. Apply
+          the subtraction here, at the shared GetClientRect entry point.
+          TCDScrollBars.Relayout uses FOwner.Width/Height and is unaffected. }
+        Bars := FindScrollBars(Handle);
+        if Bars <> nil then
+        begin
+          HBar := Bars.GetBar(SB_HORZ);
+          VBar := Bars.GetBar(SB_VERT);
+          if (HBar <> nil) and HBar.Visible then
+            ARect.Bottom := Max(ARect.Top, ARect.Bottom - HBar.Height);
+          if (VBar <> nil) and VBar.Visible then
+            ARect.Right := Max(ARect.Left, ARect.Right - VBar.Width);
+        end;
         Exit(True);
       end;
     end;
@@ -5249,8 +5267,19 @@ begin
 end;
 
 function TCDWidgetSet.RectVisible(dc : hdc; const ARect: TRect) : Boolean;
+{ LCL 用它决定"这个控件这一帧要不要画"：TWinControl.PaintControls 对每个
+  TGraphicControl 都先问一次 RectVisible(DC, BoundsRect)，为 False 就整块跳过。
+
+  基线实现恒返回 True（裁剪判断被注释掉了），于是每一帧都把窗体上所有标签
+  重画一遍，而 OHOS 后端只擦脏区域 —— 标签字形叠在上一帧的字形上重复 alpha
+  混合，越画越黑。TEdit 光标每 500ms 闪一次 = 一次窗体绘制，用户看到的就是
+  "Label 文字跟着光标闪动"。按裁剪区如实回答后，只有真正落在脏矩形里的控件
+  才会被画：既修好闪动，也省掉局部刷新时整屏标签的重新光栅化。 }
 var
   LazDC: TLazCanvas;
+  lClip: TFPCustomRegion;
+  lClipRect, lRect: TRect;
+  lOrg: TPoint;
 begin
   {$ifdef VerboseCDDrawing}
   Debugln('[WinAPI RectVisible]');
@@ -5258,9 +5287,22 @@ begin
   Result := True;
   if not IsValidDC(DC) then Exit;
   LazDC := TLazCanvas(DC);
-  // as MSDN says only clipping region can play here
-{  if QtDC.getClipping then
-    Result := QtDC.getClipRegion.containsRect(ARect);}
+  if not LazDC.Clipping then Exit;
+  lClip := LazDC.ClipRegion;
+  if lClip = nil then Exit;
+  lClipRect := lClip.GetBoundingRect;
+  if (lClipRect.Right <= lClipRect.Left) or (lClipRect.Bottom <= lClipRect.Top) then Exit;
+
+  { ARect 是控件相对父客户区的坐标；画布原点是父客户区在窗体图像里的位置。
+    GetWindowOrg 返回的是"逻辑"原点（不含 BaseWindowOrg），两段相加才等于
+    绘制坐标到图像坐标的位移（见 TLazCanvas.SetColor：lx := x + FWindowOrg）。 }
+  lOrg := LazDC.WindowOrg;
+  lOrg.X := lOrg.X + LazDC.BaseWindowOrg.X;
+  lOrg.Y := lOrg.Y + LazDC.BaseWindowOrg.Y;
+  lRect := Rect(ARect.Left + lOrg.X, ARect.Top + lOrg.Y,
+    ARect.Right + lOrg.X, ARect.Bottom + lOrg.Y);
+  Result := (lRect.Right > lClipRect.Left) and (lRect.Left < lClipRect.Right)
+        and (lRect.Bottom > lClipRect.Top) and (lRect.Top < lClipRect.Bottom);
 end;
 
 (*{------------------------------------------------------------------------------

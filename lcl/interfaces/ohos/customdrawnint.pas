@@ -52,7 +52,10 @@ uses
   customdrawn_common, customdrawncontrols, customdrawndrawers,
   lazcanvas, lazregions, lazdeviceapis,
   LCLPlatformDef, InterfaceBase, Themes, Dialogs, Buttons,
-  Controls,  Forms, lclproc, IntfGraphics, GraphType,
+  { StdCtrls: TScrollBar is the hosted scrollbar TCDScrollBars creates and
+    GetClientRect/Relayout below work with its type. Without it the whole
+    backend stopped compiling at the first TScrollBar reference. }
+  Controls, StdCtrls, ComCtrls, Forms, lclproc, IntfGraphics, GraphType,
   LCLType, LMessages, Graphics, LCLStrConsts, Menus, LazLoggerBase;
 
 type
@@ -258,6 +261,15 @@ type
     procedure OHOSResizeWindows(AWidth, AHeight: LongInt);
     function OHOSFindWindowInfo(AWinControl: Pointer): TOHOSWindowInfo;
     procedure OHOSHandlePointer(AAction, AId: LongInt; AX, AY: Single);
+    { 滚轮入口。ArkTS 侧把 axis 事件（鼠标滚轮 / 触控板双指）转成
+      adelta（LCL 的 WHEEL_DELTA 约定，±120 的整数倍）后调用这里：
+      投给光标下的控件，没人消费就滚动最近的 TScrollingWinControl。
+      注意 OH_NativeXComponent_MouseEvent 只有 down/move/up/cancel，
+      没有轴事件，所以这条通路必须由 JS 侧显式转发。 }
+    procedure OHOSHandleWheel(AX, AY: Single; ADelta: Integer;
+      AHorizontal: Boolean = False);
+    function  OHOSSendWheelMsg(ATarget: TControl; AX, AY, ADelta: Integer;
+      AHorizontal: Boolean): Boolean;
     { OHOS 窗口管理入口：在客户区命中测试之前跑一次。处理标题栏拖动、
       缩放边带、关闭按钮和点击置顶；处理过的动作置 AHandled，调用方就不再
       把该事件送进控件树。ACurForm 可能被点击置顶改写（var 参数）。 }

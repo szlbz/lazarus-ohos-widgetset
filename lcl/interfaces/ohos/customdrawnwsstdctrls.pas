@@ -256,6 +256,9 @@ type
     class function GetSelLength(const ACustomEdit: TCustomEdit): integer; override;
     class procedure SetSelStart(const ACustomEdit: TCustomEdit; NewStart: integer); override;
     class procedure SetSelLength(const ACustomEdit: TCustomEdit; NewLength: integer); override;
+    { 多行时走 TCDEdit.DoSetSelText（按行/列拼接），单行仍用基类的全文拼接。 }
+    class procedure SetSelText(const ACustomEdit: TCustomEdit;
+      const NewSelText: string); override;
 
 {    //class procedure SetPasswordChar(const ACustomEdit: TCustomEdit; NewChar: char); override;
     class procedure Cut(const ACustomEdit: TCustomEdit); override;
@@ -278,8 +281,26 @@ type
     class procedure AppendText(const ACustomMemo: TCustomMemo; const AText: string); override;
     class function GetStrings(const ACustomMemo: TCustomMemo): TStrings; override;
     class procedure FreeStrings(var AStrings: TStrings); override;
+    { TCustomMemo.ScrollBars 必须往下传：抽屉已经按它决定画哪两条滚动条，
+      而它以前是 Qt 后端残留（setScrollStyle 落到 TCDWinControl 上），
+      属性根本到不了 TCDEdit，结果一条滚动条都不出现。 }
+    class procedure SetScrollbars(const ACustomMemo: TCustomMemo;
+      const NewScrollbars: TScrollStyle); override;
+    { TWSCustomMemo 继承 TWSCustomEdit，而不是 TCDWSCustomEdit，所以上面
+      Edit 里的 override 在这里看不见：不显式转发的后果是
+      TCustomMemo.SetCaretPos 静默无效（基类是空实现），粘贴永远是全文拼接。 }
+    class procedure SetSelText(const ACustomEdit: TCustomEdit;
+      const NewSelText: string); override;
+    class function GetCaretPos(const ACustomEdit: TCustomEdit): TPoint; override;
+    class procedure SetCaretPos(const ACustomEdit: TCustomEdit;
+      const NewPos: TPoint); override;
+    class function GetSelStart(const ACustomEdit: TCustomEdit): integer; override;
+    class procedure SetSelStart(const ACustomEdit: TCustomEdit;
+      NewStart: integer); override;
+    class function GetSelLength(const ACustomEdit: TCustomEdit): integer; override;
+    class procedure SetSelLength(const ACustomEdit: TCustomEdit;
+      NewLength: integer); override;
 {    class procedure SetAlignment(const ACustomEdit: TCustomEdit; const AAlignment: TAlignment); override;
-    class procedure SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle); override;
     class procedure SetWantReturns(const ACustomMemo: TCustomMemo; const NewWantReturns: boolean); override;
     class procedure SetWantTabs(const ACustomMemo: TCustomMemo; const NewWantTabs: boolean); override;
     class procedure SetWordWrap(const ACustomMemo: TCustomMemo; const NewWordWrap: boolean); override;}
@@ -503,6 +524,58 @@ begin
     InjectCDControl(AWinControl, lCDWinControl.CDControl);
     lCDWinControl.CDControlInjected := True;
   end;
+end;
+
+class procedure TCDWSCustomMemo.SetScrollbars(const ACustomMemo: TCustomMemo;
+  const NewScrollbars: TScrollStyle);
+var
+  lCDControl: TCDIntfEdit;
+begin
+  if not WSCheckHandleAllocated(ACustomMemo, 'SetScrollbars') then Exit;
+  lCDControl := TCDIntfEdit(TCDWinControl(ACustomMemo.Handle).CDControl);
+  if lCDControl = nil then Exit;
+  { SetScrollBars 在 ohos 版里是 protected（wayland 版是 public），
+    跨单元只能走 published 属性。 }
+  lCDControl.ScrollBars := NewScrollbars;
+end;
+
+class procedure TCDWSCustomMemo.SetSelText(const ACustomEdit: TCustomEdit;
+  const NewSelText: string);
+begin
+  TCDWSCustomEdit.SetSelText(ACustomEdit, NewSelText);
+end;
+
+class function TCDWSCustomMemo.GetCaretPos(const ACustomEdit: TCustomEdit): TPoint;
+begin
+  Result := TCDWSCustomEdit.GetCaretPos(ACustomEdit);
+end;
+
+class procedure TCDWSCustomMemo.SetCaretPos(const ACustomEdit: TCustomEdit;
+  const NewPos: TPoint);
+begin
+  TCDWSCustomEdit.SetCaretPos(ACustomEdit, NewPos);
+end;
+
+class function TCDWSCustomMemo.GetSelStart(const ACustomEdit: TCustomEdit): integer;
+begin
+  Result := TCDWSCustomEdit.GetSelStart(ACustomEdit);
+end;
+
+class procedure TCDWSCustomMemo.SetSelStart(const ACustomEdit: TCustomEdit;
+  NewStart: integer);
+begin
+  TCDWSCustomEdit.SetSelStart(ACustomEdit, NewStart);
+end;
+
+class function TCDWSCustomMemo.GetSelLength(const ACustomEdit: TCustomEdit): integer;
+begin
+  Result := TCDWSCustomEdit.GetSelLength(ACustomEdit);
+end;
+
+class procedure TCDWSCustomMemo.SetSelLength(const ACustomEdit: TCustomEdit;
+  NewLength: integer);
+begin
+  TCDWSCustomEdit.SetSelLength(ACustomEdit, NewLength);
 end;
 
 { TCDWSScrollBar }
@@ -1503,14 +1576,6 @@ begin
   TQtTextEdit(ACustomEdit.Handle).setAlignment(AlignmentMap[AAlignment]);
 end;
 
-class procedure TCDWSCustomMemo.SetScrollbars(const ACustomMemo: TCustomMemo;
-  const NewScrollbars: TScrollStyle);
-begin
-  if not WSCheckHandleAllocated(ACustomMemo, 'SetScrollBars') then
-    Exit;
-  TQtTextEdit(ACustomMemo.Handle).setScrollStyle(NewScrollBars);
-end;
-
 class procedure TCDWSCustomMemo.SetWantReturns(const ACustomMemo: TCustomMemo;
   const NewWantReturns: boolean);
 begin
@@ -1755,17 +1820,27 @@ end;
 class procedure TCDWSCustomEdit.Paste(const ACustomEdit: TCustomEdit);
 var
   S: string;
-  NewStart: Integer;
 begin
   if ACustomEdit.ReadOnly then Exit;
   S := Clipboard.AsText;
-  if S <> '' then
-  begin
-    NewStart := ACustomEdit.SelStart + UTF8Length(S);
-    ACustomEdit.SelText := S;     { replaces selection (or inserts at caret if none) }
-    ACustomEdit.SelStart := NewStart;
-    ACustomEdit.SelLength := 0;
-  end;
+  if S = '' then Exit;
+  { SelText 是唯一知道"要替换选区"的入口。控件自己的 SetSelText 会把光标放到
+    插入内容之后，所以原来那句手工 "SelStart := OldPos + Length(S)" 删掉了：
+    它把 CRLF 当两个字符，而 Lines 只存一个，每粘一行就偏一列。 }
+  ACustomEdit.SelText := S;
+end;
+
+class procedure TCDWSCustomEdit.SetSelText(const ACustomEdit: TCustomEdit;
+  const NewSelText: string);
+var
+  lCDControl: TCDIntfEdit;
+begin
+  if not WSCheckHandleAllocated(ACustomEdit, 'SetSelText') then Exit;
+  lCDControl := TCDIntfEdit(TCDWinControl(ACustomEdit.Handle).CDControl);
+  if (lCDControl <> nil) and lCDControl.MultiLine then
+    lCDControl.DoSetSelText(NewSelText)
+  else
+    inherited SetSelText(ACustomEdit, NewSelText);
 end;
 
 

@@ -937,7 +937,7 @@ var
   lGroupCaptionMiddle: Integer;
   lCapHeight: Integer;
   {$ifdef CD_OHOS}
-  lCtlRect, lDmgRect, lLocalDmg, lFullRect: TRect;
+  lCtlRect, lDmgRect, lLocalDmg, lFullRect, lFillRect: TRect;
   {$endif}
   lParentClipRect: TRect;
   lFontSource: TControl;
@@ -1057,6 +1057,9 @@ begin
       ACanvas.RestoreState(-1);
       Exit(False);
     end;
+  { 提前算：下面回贴分支要用它决定"整块贴"还是"按脏区切片贴"。 }
+  lRepainted := (ACDWinControl.InvalidateCount > 0) and lDrawControl;
+
   if CDOhosClipValid then
   begin
     if not IntersectRect(lDmgRect, lCtlRect, CDOhosClipRect) then
@@ -1099,11 +1102,9 @@ begin
   {$endif}
 
   { 这个控件这一帧是否真的重画过（InvalidateCount>0 走下面的 LCLSendPaintMsg，
-    否则只是把缓存图像重新回贴）。回贴范围要用它来定：重画过的控件整块贴，
-    没重画的才按脏矩形切片贴。 }
-  lRepainted := (ACDWinControl.InvalidateCount > 0) and lDrawControl;
+    否则只是把缓存图像重新回贴）。lRepainted 已在裁剪分支前算好。 }
 
-  if (ACDWinControl.InvalidateCount > 0) and lDrawControl then
+  if lRepainted then
   begin
     {$ifdef CD_OHOS}
     lTMark := GetTickCount64;
@@ -1114,6 +1115,28 @@ begin
     {$endif}
     lControlCanvas := ACDWinControl.ControlCanvas;
     ACDWinControl.InvalidateCount := 0;
+
+    {$ifdef CD_OHOS}
+    { 控件离屏图（ControlImage）跨帧保留：尺寸不变时 UpdateImageAndCanvas
+      不会重建它，于是上一帧的像素一直留在里面。VirtualTreeView 这类控件的
+      Paint 只按 rcPaint 画它认为要画的部分，行背景没有整块覆盖，旧文字就
+      留在离屏图上，每次回贴都连同旧字一起贴到屏幕 —— 屏幕上是"新字压旧字"
+      的重影，首次显示时离屏图还是全零（黑），所以先黑底后白底。
+
+      重画前把整块离屏图填成控件自己的背景色，离屏图就是干净的，剩下的内容
+      由控件自己画。 }
+    lFillRect := Rect(0, 0, lWinControl.Width, lWinControl.Height);
+    lControlCanvas.SaveState;
+    try
+      lControlCanvas.Brush.Style := bsSolid;
+      lControlCanvas.Brush.FPColor :=
+        TColorToFPColor(lWinControl.GetRGBColorResolvingParent());
+      lControlCanvas.Pen.Style := psClear;
+      lControlCanvas.FillRect(lFillRect);
+    finally
+      lControlCanvas.RestoreState(-1);
+    end;
+    {$endif}
 
     // Special drawing for some native controls
     if (lWinControl is TCustomPanel) or (lWinControl is TTabSheet)

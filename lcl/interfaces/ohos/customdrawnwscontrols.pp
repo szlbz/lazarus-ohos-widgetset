@@ -78,7 +78,6 @@ type
 
     class function  GetText(const AWinControl: TWinControl; var AText: String): Boolean; override;
 
-
     class procedure SetBounds(const AWinControl: TWinControl; const ALeft, ATop, AWidth, AHeight: Integer); override;
     class procedure SetBorderStyle(const AWinControl: TWinControl; const ABorderStyle: TBorderStyle); override;
     class procedure SetChildZPosition(const AWinControl, AChild: TWinControl;
@@ -95,6 +94,8 @@ type
     class procedure Invalidate(const AWinControl: TWinControl); override;
     class procedure ScrollBy(const AWinControl: TWinControl;
       DeltaX, DeltaY: Integer); override;
+    class procedure GetPreferredSize(const AWinControl: TWinControl;
+      var PreferredWidth, PreferredHeight: integer; WithThemeSpace: Boolean); override;
     class procedure ShowHide(const AWinControl: TWinControl); override;
 
 {    class function  CanFocus(const AWinControl: TWinControl): Boolean; override;
@@ -315,6 +316,7 @@ class procedure TCDWSWinControl.SetBounds(const AWinControl: TWinControl;
 var
   lCDWinControl: TCDWinControl;
   lControlPosInForm: TPoint;
+  lBars: TCDScrollBars;
 begin
   //WriteLn(Format('[TCDWSWinControl.SetBounds Control=%s:%s x=%d y=%d w=%d h=%d',
   //  [AWinControl.Name, AWinControl.ClassName, ALeft, ATop, AWidth, AHeight]));
@@ -330,6 +332,9 @@ begin
   lControlPosInForm := FindControlPositionRelativeToTheForm(AWinControl);
   lCDWinControl.Region.SetAsSimpleRectRegion(
     Bounds(lControlPosInForm.X, lControlPosInForm.Y, AWidth, AHeight));
+  { Hosted scrollbars are alNone; re-pin them when their owner resizes. }
+  lBars := FindScrollBars(AWinControl.Handle);
+  if lBars <> nil then lBars.Relayout;
   Invalidate(AWinControl);
 end;
 
@@ -457,6 +462,61 @@ begin
     C.SetBounds(C.Left + DeltaX, C.Top + DeltaY, C.Width, C.Height);
   end;
   Invalidate(AWinControl);
+end;
+
+class procedure TCDWSWinControl.GetPreferredSize(const AWinControl: TWinControl;
+  var PreferredWidth, PreferredHeight: integer; WithThemeSpace: Boolean);
+{ TScrollingWinControl 用"子控件当前位置"算滚动范围
+  (CalculateAutoRanges -> GetPreferredSize -> ComputePreferredClientArea)。
+  上面的 ScrollBy 是真的搬动这些子控件，所以滚了 N 像素之后它们离原点就近了
+  N 像素，量出来的内容范围也就小了 N 像素；范围随着每一步滚动缩小，
+  TControlScrollBar.SetPosition 里的钳制又把位置拽回来 —— 结果滚动条只能拖
+  一小段，永远到不了最后一个控件。
+
+  LCL 会取本函数的值与它自己按子控件量出的值中的较大者，所以把"当前内容外接
+  矩形 + 已经滚掉的偏移"报上去就能让 Range 稳定，既不用改物理搬动的实现，也
+  不用动 LCL 核心。宿主滚动条要被跳过：它们是钉在客户区边缘的覆盖层，不是内容。
+
+  报出去的就是内容本身的尺寸，不再额外补一段尾部空间：排版用的前导边距
+  （Left=10、Top=8）不能在另一端重复一遍。把边距加回去会让范围大于内容，实测
+  表现为两个互不相干的毛病 —— 滚动框能越过最后一个子控件继续往下拉出一片空白，
+  而内容刚好放得下的那个轴也会凭空长出滚动条（因为它按"内容 + 边距"算成溢出）。
+  最大位置时最后一个子控件的右/下边缘正好贴着滚动条，这才是正确并且接近原生
+  的几何：那条边缘本来就是内容的终点。 }
+var
+  i, iW, iH, PosX, PosY: Integer;
+  C: TControl;
+  Scrolled: TScrollingWinControl;
+begin
+  inherited GetPreferredSize(AWinControl, PreferredWidth, PreferredHeight, WithThemeSpace);
+  if not (AWinControl is TScrollingWinControl) then Exit;
+  Scrolled := TScrollingWinControl(AWinControl);
+  if (Scrolled.VertScrollBar = nil) or (Scrolled.HorzScrollBar = nil) then Exit;
+  PosX := Scrolled.HorzScrollBar.Position;
+  PosY := Scrolled.VertScrollBar.Position;
+  if (PosX = 0) and (PosY = 0) then
+    Exit; // 还没滚动过，LCL 的测量就是对的
+
+  iW := 0;
+  iH := 0;
+  for i := 0 to AWinControl.ControlCount - 1 do
+  begin
+    C := AWinControl.Controls[i];
+    if not (C is TWinControl) then Continue;
+    if not C.IsControlVisible then Continue;
+    if IsHostScrollBarOf(TWinControl(C), AWinControl) then Continue;
+    if C.Left + C.Width > iW then iW := C.Left + C.Width;
+    if C.Top + C.Height > iH then iH := C.Top + C.Height;
+  end;
+  { 子控件已被 ScrollBy 搬动过，把偏移加回去就还原成位置 0 时的外接尺寸 ——
+    每个位置算出来都是同一个值，这正是关键：Range 不再随滚动缩水。 }
+  Inc(iW, PosX);
+  Inc(iH, PosY);
+
+  if (PreferredWidth = 0) or (iW > PreferredWidth) then
+    PreferredWidth := iW;
+  if (PreferredHeight = 0) or (iH > PreferredHeight) then
+    PreferredHeight := iH;
 end;
 
 {$ifdef CD_OHOS}

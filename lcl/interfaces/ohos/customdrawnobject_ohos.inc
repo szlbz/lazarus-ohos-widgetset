@@ -94,6 +94,98 @@ begin
       Exit(TOHOSWindowInfo(FOHOSWindowList[I]));
 end;
 
+function TCDWidgetSet.OHOSSendWheelMsg(ATarget: TControl; AX, AY,
+  ADelta: Integer; AHorizontal: Boolean): Boolean;
+var
+  Mess: TLMMouseEvent;
+begin
+  Result := False;
+  if ATarget = nil then Exit;
+  { LCLMessageGlue 只有竖滚轮那一个封装，而且坐标参数是 SmallInt；两条消息
+    都自己构造，横轴（触控板、Shift+滚轮）才能走同一条路。TControl 在
+    WMMouseHWheel 里转成 DoMouseWheelHorz。 }
+  FillChar(Mess, SizeOf(Mess), 0);
+  if AHorizontal then Mess.Msg := LM_MOUSEHWHEEL else Mess.Msg := LM_MOUSEWHEEL;
+  Mess.X := AX;
+  Mess.Y := AY;
+  Mess.WheelDelta := ADelta;
+  Mess.State := [];
+  { DeliverMessage 返回 Message.Result：控件（或 OnMouseWheel 处理器）收下时
+    WMMouseWheel 才把它置 1。 }
+  Result := DeliverMessage(ATarget, Mess) <> 0;
+end;
+
+procedure TCDWidgetSet.OHOSHandleWheel(AX, AY: Single; ADelta: Integer;
+  AHorizontal: Boolean);
+{ 滚轮。坐标与 OHOSHandlePointer 同一套：AX/AY 是 surface 坐标，先减去当前
+  窗体的绘制偏移换成窗口图像坐标（含菜单条），命中测试与 FormPosToControlPos
+  都吃这个空间。 }
+var
+  CurForm: TCDNonNativeForm;
+  BaseForm: TOHOSWindowInfo;
+  IsPopup: Boolean;
+  X, Y, Step: LongInt;
+  Target: TWinControl;
+  C: TControl;
+  Scrolled: TScrollingWinControl;
+  P: TPoint;
+begin
+  if ADelta = 0 then Exit;
+  CurForm := GetCurrentForm();
+  if (CurForm = nil) or (CurForm.LCLForm = nil) then Exit;
+  X := Round(AX);
+  Y := Round(AY);
+
+  BaseForm := nil;
+  if (FOHOSWindowList <> nil) and (FOHOSWindowList.Count > 0) then
+    BaseForm := TOHOSWindowInfo(FOHOSWindowList[0]);
+  IsPopup := (BaseForm <> nil) and (CurForm <> TCDNonNativeForm(BaseForm));
+  if (FOHOSWindowList <> nil) and (FOHOSWindowList.Count > 1) and IsPopup then
+  begin
+    Dec(X, TOHOSWindowInfo(CurForm).DrawLeft);
+    Dec(Y, TOHOSWindowInfo(CurForm).DrawTop);
+  end;
+
+  { 菜单条是窗口装饰，不是内容：滚轮在上面没有意义。 }
+  if (CurForm.MenuHeight > 0) and (Y >= 0) and (Y < CurForm.MenuHeight) then Exit;
+  if (X < 0) or (Y < 0)
+     or (X >= CurForm.LCLForm.Width) or (Y >= CurForm.LCLForm.Height) then Exit;
+
+  { Shift+滚轮转横向这里先不做：OHOS 侧的 Shift 状态还没有跟踪
+    （OHOSHandlePointer 传的是空集合），判断条件永远是 False。等键盘修饰键
+    状态接进来再打开。 }
+
+  Target := FindControlWhichReceivedEvent(CurForm.LCLForm, CurForm.Children,
+    X, Y);
+  if Target = nil then Target := CurForm.LCLForm;
+  P := FormPosToControlPos(Target, X, Y);
+  if OHOSSendWheelMsg(Target, P.X, P.Y, ADelta, AHorizontal) then
+  begin
+    OHOSPaintAllPending;
+    Exit;
+  end;
+
+  { 没人消费。TControl.WMMouseWheel 在 DoMouseWheel 返回 False 之后只调
+    inherited，到 TWinControl 就到头了 —— LCL 不会把滚轮冒泡给父控件。原生
+    widgetset 不需要这一层（GTK/Qt 的视口在自己的控件内部滚），CustomDrawn
+    没有原生视口，所以滚在 TScrollBox 的子控件上（或它自己的宿主滚动条上，
+    那条也没有滚轮处理）会被直接丢掉。这里向上找最近的滚动容器自己滚。 }
+  C := Target;
+  while (C <> nil) and (not (C is TScrollingWinControl)) do
+    C := C.Parent;
+  if C = nil then Exit;
+  Scrolled := TScrollingWinControl(C);
+  Step := Mouse.WheelScrollLines;
+  if Step <= 0 then Step := 3;
+  Step := Step * 16;              { 默认 96dpi 下大约 WheelScrollLines 行 }
+  if ADelta > 0 then Step := -Step;  { 向上滚 = 内容往回走 }
+  if AHorizontal then
+    Scrolled.HorzScrollBar.Position := Scrolled.HorzScrollBar.Position + Step
+  else
+    Scrolled.VertScrollBar.Position := Scrolled.VertScrollBar.Position + Step;
+  OHOSPaintAllPending;
+end;
+
 procedure TCDWidgetSet.OHOSHandlePointer(AAction, AId: LongInt; AX, AY: Single);
 var
   CurForm: TCDNonNativeForm;
