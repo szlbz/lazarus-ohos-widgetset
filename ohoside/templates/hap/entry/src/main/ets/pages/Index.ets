@@ -76,6 +76,31 @@ struct Index {
   private itc: TextInputController = new TextInputController();
   private tac: TextAreaController = new TextAreaController();
 
+  // Pascal pushes the caret/selection back after the mouse moved it inside the
+  // LCL control (the overlay is hit-transparent now, so LCL - not the platform
+  // editor - owns clicks).  Applying that programmatically fires
+  // onTextSelectionChange again; without this flag the two sides would echo
+  // each other forever.
+  private suppressSel: boolean = false;
+  // Set from the overlay's onBlur.  The mouse path only re-requests focus when
+  // the platform editor really lost it (see want === 2).
+  private lostFocus: boolean = false;
+  // The selection we last applied from Pascal.  ArkUI reports it back through
+  // onTextSelectionChange (possibly a frame later, after suppressSel was
+  // cleared again); without this check it would overwrite the LCL selection
+  // the user just dragged out with the overlay's previous caret.
+  private appliedSelStart: number = -1;
+  private appliedSelEnd: number = -1;
+  // Latest selection the platform editor reported, regardless of who caused
+  // it.  Ctrl+C/X/V act on this, so it has to be kept even while suppressSel
+  // or the appliedSel* comparison filters the sync back into LCL.
+  private curSelStart: number = 0;
+  private curSelEnd: number = 0;
+  // ArkUI's TextInput does not implement Ctrl+C/X/V by itself on this device
+  // (nor Ctrl+A), so the overlay drives the system clipboard through
+  // @ohos.pasteboard.  Ctrl is tracked here across the key down/up pair.
+  private ctrlDown: boolean = false;
+
   aboutToAppear(): void {
     // Density first: the Pascal form lays its UI out in dp and starts building
     // as soon as the surface is created.
@@ -86,6 +111,50 @@ struct Index {
                             h: number, fs: number, multi: number, text: string) => {
       if (want === 0) {
         this.inputOn = false;
+        return;
+      }
+      if (want === 2) {
+        // "Sync only": LCL already handled a mouse click / drag / key itself
+        // and now hands over the resulting text and selection.  x/y carry the
+        // selection offsets (UTF-16 code units) in this mode, not coordinates.
+        const textChanged: boolean = text !== this.baseText;
+        if (textChanged) {
+          this.baseText = text;
+          this.inputText = text;
+        }
+        const s: number = x;
+        const e: number = y;
+        this.suppressSel = true;
+        setTimeout(() => {
+          try {
+            // Clicking the surface may have moved ArkUI focus to the
+            // XComponent, so take it back before serving the next keystroke.
+            // Only when it was actually lost: a needless requestFocus pops the
+            // soft keyboard up on every click.
+            if (this.lostFocus) {
+              this.getUIContext().getFocusController().requestFocus(INPUT_ID);
+            }
+            this.appliedSelStart = s;
+            this.appliedSelEnd = e;
+            if (this.imulti) {
+              this.tac.setTextSelection(s, e);
+            } else {
+              this.itc.setTextSelection(s, e);
+            }
+          } catch (err) {
+          }
+          // Clearing this right after setTextSelection is too early: when the
+          // text itself changed in this same call, ArkUI re-lays the component
+          // and reports one more selection change a frame later.  That report
+          // carries the *old* range (e.g. the 8-char cut we just removed) and
+          // was being forwarded back to LCL, overwriting the selection the
+          // operation had just established - a cut followed by a quick paste
+          // then replaced the wrong span and ate following text.  Hold the
+          // guard for a couple of frames instead.
+          setTimeout(() => {
+            this.suppressSel = false;
+          }, 80);
+        }, textChanged ? 60 : 0);
         return;
       }
       this.ix = px2vp(x);
@@ -114,6 +183,34 @@ struct Index {
         }
       }, 60);
     });
+  }
+
+  // ---- clipboard -------------------------------------------------------
+  // Copy/cut/paste/select-all run on the Pascal side (lclbridge.clipOp): the
+  // text belongs to LCL and its SelText is UTF-8 aware, whereas rebuilding the
+  // string here and pushing it back went through onChange -> setFieldText and
+  // silently lost edits.  The platform pasteboard is not used because this
+  // device rejects writes (27787277).
+
+  /** Ctrl+A/C/X/V for both editors; everything else is left to ArkUI. */
+  private handleKey(e: KeyEvent): void {
+    if (e.keyCode === 2072 || e.keyCode === 2073) {
+      this.ctrlDown = (e.type === 0);
+      return;
+    }
+    if (!this.ctrlDown || e.type !== 0) {
+      return;
+    }
+    // 0 = select all, 1 = copy, 2 = cut, 3 = paste
+    if (e.keyCode === 2017) {
+      lclbridge.clipOp(0);
+    } else if (e.keyCode === 2019) {
+      lclbridge.clipOp(1);
+    } else if (e.keyCode === 2040) {
+      lclbridge.clipOp(2);
+    } else if (e.keyCode === 2038) {
+      lclbridge.clipOp(3);
+    }
   }
 
   private pushText(value: string): void {
@@ -147,21 +244,54 @@ struct Index {
         // and the selection menu paint with their own colours.  Fading the
         // whole component keeps it perfectly invisible while still giving the
         // platform IME a real editor to attach to.
-        .opacity(0.01)
+        // 0.01 仍会漏出系统选区手柄（白色小圆点，按 ArkUI 自己的文本布局
+        // 定位，与 LCL 的字符宽度不一致，位置必然错开）。手柄绘制在组件
+        // 之上且颜色不可配置，只能让整个组件彻底不绘制来一并隐藏它。
+        .opacity(0)
         .borderWidth(0)
         .borderRadius(0)
         .padding({ left: 4, right: 4, top: 4, bottom: 4 })
-        .copyOption(CopyOptions.None)
+        // Copy/paste has to stay available: Ctrl+C/X/V land in this editor and
+        // are mirrored into LCL.  CopyOptions.None disabled them outright.
+        // The menu stays hidden because the component is invisible.
+        .copyOption(CopyOptions.LocalDevice)
         .selectionMenuHidden(true)
+        // Clicks must go *through* the overlay to the LCL surface.  The
+        // platform editor has its own padding and font grid, so a click it
+        // translates into an offset lands on the neighbouring character when
+        // LCL applies it; worse, it swallowed drags entirely, which is why
+        // selecting text with the mouse did nothing.  LCL positions its own
+        // caret (TCDEdit.MouseDown/Move) - it just has to receive the event.
+        // HitTestMode.None: the component is excluded from hit testing, so
+        // the click falls through to the XComponent (the LCL surface).
+        // "Transparent" is NOT that - it still consumes the event itself.
+        .hitTestBehavior(HitTestMode.None)
         .focusable(true)
+        .onFocus(() => {
+          this.lostFocus = false;
+        })
+        .onBlur(() => {
+          this.lostFocus = true;
+        })
         .onChange((value: string) => {
           this.pushText(value);
+        })
+        .onKeyEvent((e: KeyEvent) => {
+          this.handleKey(e);
         })
         // Mirror the caret / selection into the LCL control.  LCL paints the
         // text itself, so the overlay must not be the only one that knows where
         // the caret is: without this the control's insertion point never moved
         // (arrow keys, Home/End and taps inside the text all looked broken).
         .onTextSelectionChange((start: number, end: number) => {
+          this.curSelStart = start;
+          this.curSelEnd = end;
+          if (this.suppressSel) {
+            return;
+          }
+          if (start === this.appliedSelStart && end === this.appliedSelEnd) {
+            return;
+          }
           lclbridge.setFieldSelection(start, end);
         })
     } else {
@@ -180,17 +310,41 @@ struct Index {
         // and the selection menu paint with their own colours.  Fading the
         // whole component keeps it perfectly invisible while still giving the
         // platform IME a real editor to attach to.
-        .opacity(0.01)
+        // 0.01 仍会漏出系统选区手柄（白色小圆点，按 ArkUI 自己的文本布局
+        // 定位，与 LCL 的字符宽度不一致，位置必然错开）。手柄绘制在组件
+        // 之上且颜色不可配置，只能让整个组件彻底不绘制来一并隐藏它。
+        .opacity(0)
         .borderWidth(0)
         .borderRadius(0)
         .padding({ left: 4, right: 4, top: 4, bottom: 4 })
-        .copyOption(CopyOptions.None)
+        // Copy/paste has to stay available: Ctrl+C/X/V land in this editor and
+        // are mirrored into LCL.  CopyOptions.None disabled them outright.
+        .copyOption(CopyOptions.LocalDevice)
         .selectionMenuHidden(true)
+        // See the TextArea above: clicks and drags belong to LCL.
+        .hitTestBehavior(HitTestMode.None)
         .focusable(true)
+        .onFocus(() => {
+          this.lostFocus = false;
+        })
+        .onBlur(() => {
+          this.lostFocus = true;
+        })
         .onChange((value: string) => {
           this.pushText(value);
         })
+        .onKeyEvent((e: KeyEvent) => {
+          this.handleKey(e);
+        })
         .onTextSelectionChange((start: number, end: number) => {
+          this.curSelStart = start;
+          this.curSelEnd = end;
+          if (this.suppressSel) {
+            return;
+          }
+          if (start === this.appliedSelStart && end === this.appliedSelEnd) {
+            return;
+          }
           lclbridge.setFieldSelection(start, end);
         })
         .onSubmit(() => {
@@ -209,14 +363,13 @@ struct Index {
       })
         .width('100%')
         .height('100%')
+        // Never take focus: the invisible text editor above must keep it, or the
+        // next keystroke has no destination.  (Clicks still arrive here.)
+        .focusable(false)
         .backgroundColor('#FFFFFF')
         .onLoad(() => {
           hilog.info(0x3200, 'LclBridge', 'XComponent onLoad: LCL bridge ready');
           probeBridge();
-        })
-        .onAreaChange((_old: Area, now: Area) => {
-          hilog.info(0x3200, 'LclInput',
-            'xcomp vp=' + now.width + 'x' + now.height);
         })
         .onDestroy(() => {
           hilog.info(0x3200, 'LclBridge', 'XComponent onDestroy');
