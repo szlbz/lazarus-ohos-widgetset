@@ -1,0 +1,28 @@
+LazarusResources.Add('TfrVarForm','FORMDATA',[
+  'TPF0'#10'TfrVarForm'#9'frVarForm'#4'Left'#3'+'#2#6'Height'#3'W'#1#3'Top'#3
+  +#187#0#5'Width'#3')'#1#18'HorzScrollBar.Page'#3#216#0#18'VertScrollBar.Page'
+  +#3'<'#1#13'ActiveControl'#7#7'ValList'#11'BorderStyle'#7#8'bsDialog'#7'Capti'
+  +'on'#6#9'Variables'#12'ClientHeight'#3'W'#1#11'ClientWidth'#3')'#1#10'Font.C'
+  +'olor'#7#7'clBlack'#10'OnActivate'#7#12'FormActivate'#8'OnCreate'#7#10'FormC'
+  +'reate'#12'OnDeactivate'#7#14'FormDeactivate'#9'OnKeyDown'#7#11'FormKeyDown'
+  +#8'Position'#7#14'poScreenCenter'#10'LCLVersion'#6#6'0.9.29'#0#6'TLabel'#6'L'
+  +'abel1'#22'AnchorSideLeft.Control'#7#5'Owner'#21'AnchorSideTop.Control'#7#5
+  +'Owner'#4'Left'#2#6#6'Height'#2#18#3'Top'#2#6#5'Width'#2'>'#20'BorderSpacing'
+  +'.Around'#2#6#7'Caption'#6#10'&Category:'#12'FocusControl'#7#8'ValCombo'#11
+  +'ParentColor'#8#0#0#8'TListBox'#7'ValList'#22'AnchorSideLeft.Control'#7#5'Ow'
+  +'ner'#21'AnchorSideTop.Control'#7#8'ValCombo'#18'AnchorSideTop.Side'#7#9'asr'
+  +'Bottom'#23'AnchorSideRight.Control'#7#5'Owner'#20'AnchorSideRight.Side'#7#9
+  +'asrBottom'#24'AnchorSideBottom.Control'#7#5'Owner'#21'AnchorSideBottom.Side'
+  +#7#9'asrBottom'#4'Left'#2#6#6'Height'#3#14#1#3'Top'#2'C'#5'Width'#3#29#1#11
+  +'HelpContext'#2#22#7'Anchors'#11#5'akTop'#6'akLeft'#7'akRight'#8'akBottom'#0
+  +#20'BorderSpacing.Around'#2#6#16'ClickOnSelChange'#8#14'IntegralHeight'#9#10
+  +'ItemHeight'#2#0#10'OnDblClick'#7#15'ValListDblClick'#9'OnKeyDown'#7#14'ValL'
+  +'istKeyDown'#10'ParentFont'#8#8'TabOrder'#2#0#8'TopIndex'#2#255#0#0#9'TCombo'
+  +'Box'#8'ValCombo'#22'AnchorSideLeft.Control'#7#5'Owner'#21'AnchorSideTop.Con'
+  +'trol'#7#6'Label1'#18'AnchorSideTop.Side'#7#9'asrBottom'#23'AnchorSideRight.'
+  +'Control'#7#5'Owner'#20'AnchorSideRight.Side'#7#9'asrBottom'#4'Left'#2#6#6'H'
+  +'eight'#2#31#3'Top'#2#30#5'Width'#3#29#1#11'HelpContext'#2' '#7'Anchors'#11#5
+  +'akTop'#6'akLeft'#7'akRight'#0#20'BorderSpacing.Around'#2#6#10'ItemHeight'#2
+  +#0#8'OnChange'#7#13'ValComboClick'#5'Style'#7#14'csDropDownList'#8'TabOrder'
+  +#2#1#0#0#0
+]);
