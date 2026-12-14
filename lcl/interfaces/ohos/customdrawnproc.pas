@@ -242,6 +242,39 @@ function FindScrollBars(AHandle: HWND): TCDScrollBars;
 // AParent's client area (they are overlays, not content).
 function IsHostScrollBarOf(AControl, AParent: TWinControl): Boolean;
 
+{ True only while a runtime palette/style change is being propagated.
+  IsControlBackgroundVisible skips a parent whose alClient child covers it;
+  that leaves TPageControl/TTabSheet cached images on the old palette. }
+var
+  CDForceDrawAllControlBackgrounds: Boolean = False;
+
+{ Marks every widgetset control image as needing a rebuild. The LCL-side
+  TWinControl walk misses controls nested in page controls. }
+procedure CDMarkControlTreeInvalid(ACDWinControl: TCDWinControl);
+{ Start from GetCDWinControlList: a form handle is a TCDForm, a SIBLING of
+  TCDWinControl, so it must never be cast to TCDWinControl. }
+procedure CDMarkFormTreeInvalid(AForm: TCustomForm);
+{ 非默认调色板下，把应用显式写的 clWhite 背景归一成当前主题的 Form 色。
+  内嵌页面（控件画廊的 TPanel）在建好后才显示，句柄创建时颜色已写入，
+  只在调色板切换时改不够；ShowHide 和刷新遍历都要走这一道。 }
+procedure CDNormalizeControlPaletteColor(AControl: TControl);
+{ TWinControl caches the erase brush; toggling through clNone refreshes it
+  while keeping the symbolic colour, so later switches also work. }
+{ TBrush 把"实现颜色"缓存起来：FPColor 以及交给 widgetset 的 GDI 画刷句柄，
+  只在 TColor 本身变化时才重算（见 TBrush.SetColor 里的 if FColor=NewColor
+  then Exit）。系统色 clForm/clWindow/clBtnFace 的 TColor 值是符号常量，切换
+  调色板时**不会变**，缓存于是留在旧调色板上 —— 表现就是换到深色主题后，
+  有的页面/表格仍然整块刷成上一套浅色主题的底色，而按钮、编辑框这些由
+  drawer 自己按 FLAT_* 现算的控件却是对的。
+
+  把符号色过一遍 clNone 再设回去，强制重算 FPColor 和画刷句柄，同时颜色仍
+  保持符号值（下一次切换调色板仍然跟着走）。 }
+procedure CDRefreshBrushCache(ABrush: TBrush);
+procedure CDRefreshControlBrushes(AWinControl: TWinControl);
+procedure CDRefreshControlEraseBrush(AWinControl: TWinControl);
+{ Backend callback installed into customdrawn_common. }
+procedure CDOHOSForceRepaint;
+
 // Routines for form managing (both native and non-native)
 
 procedure AddCDWinControlToForm(const AForm: TCustomForm; ACDWinControl: TCDWinControl);
@@ -268,6 +301,10 @@ procedure UpdateControlLazImageAndCanvas(var AImage: TLazIntfImage;
   var ACanvas: TLazCanvas; AWidth, AHeight: Integer; AFormat: TLazCanvasImageFormat;
   AData: Pointer = nil; AForceUpdate: Boolean = False;
   AFreeImageOnUpdate: Boolean = True; ADataOwner: Boolean = True);
+{ 回贴前的保险：源图可能还没建（nil）或尺寸落后于控件，直接按控件尺寸
+  memcpy 会读到缓冲区外（SIGSEGV）。把矩形夹到源图范围内，夹空了就返回
+  空矩形，调用方跳过这次回贴（下一帧重画时会重建图像）。 }
+procedure ClampToControlImage(ACDWinControl: TCDWinControl; var ARect: TRect);
 procedure DrawFormBackground(var AImage: TLazIntfImage; var ACanvas: TLazCanvas; AForm: TCustomForm);
 procedure RenderChildWinControls(var AImage: TLazIntfImage;
   var ACanvas: TLazCanvas; ACDControlsList: TFPList; ACDForm: TCDForm;
@@ -280,6 +317,11 @@ procedure RenderChildWinControls(var AImage: TLazIntfImage;
 var
   CDOhosClipValid: Boolean = False;
   CDOhosClipRect: TRect;
+
+  { 当前这一帧正在绘制的控件的底色。SetTextColor 拿它判断"写死的文字色
+    在深色底上是不是根本看不见"，深色调色板下换成调色板的文字色。
+    由 RenderWinControl / RenderForm 在绘制前设置、绘制后还原。 }
+  CDOhosTextBgColor: TColor = clNone;
 
   { 诊断：RenderForm 两个阶段的累计耗时（毫秒），由 OHOSPaintAllPending 每帧
     清零并写 hilog。LMPaint 段 = 窗体自身的 WM_PAINT（含所有 TGraphicControl），
@@ -301,6 +343,10 @@ function RenderWinControl(var AImage: TLazIntfImage;
 procedure RenderWinControlAndChildren(var AImage: TLazIntfImage;
   var ACanvas: TLazCanvas; ACDWinControl: TCDWinControl; ACDForm: TCDForm;
   const AParentClip: TRect);
+{$ifdef CD_OHOS}
+procedure CDOhosDrawControlFrame(ACDForm: TCDForm; const ARect: TRect;
+  AWinControl: TWinControl);
+{$endif}
 procedure RenderForm(var AImage: TLazIntfImage;
   var ACanvas: TLazCanvas; AForm: TCustomForm);
 function FindControlWhichReceivedEvent(AForm: TCustomForm;
@@ -428,7 +474,7 @@ procedure FontsScanDir(APath: string; var AFontPaths: TStringList; var AFontList
 
 implementation
 
-uses customdrawnint, Menus;
+uses customdrawnint, Menus, customdrawn_common;
 
 {$ifdef CD_OHOS}
 function RectsOverlap(const A, B: TRect): Boolean;
@@ -722,6 +768,24 @@ begin
   {$ENDIF}
 end;
 
+procedure ClampToControlImage(ACDWinControl: TCDWinControl; var ARect: TRect);
+begin
+  if (ACDWinControl = nil) or (ACDWinControl.ControlImage = nil)
+     or (ACDWinControl.ControlCanvas = nil) then
+  begin
+    ARect := Rect(0, 0, 0, 0);
+    Exit;
+  end;
+  if ARect.Left < 0 then ARect.Left := 0;
+  if ARect.Top < 0 then ARect.Top := 0;
+  if ARect.Right > ACDWinControl.ControlImage.Width then
+    ARect.Right := ACDWinControl.ControlImage.Width;
+  if ARect.Bottom > ACDWinControl.ControlImage.Height then
+    ARect.Bottom := ACDWinControl.ControlImage.Height;
+  if (ARect.Right <= ARect.Left) or (ARect.Bottom <= ARect.Top) then
+    ARect := Rect(0, 0, 0, 0);
+end;
+
 procedure DrawFormBackground(var AImage: TLazIntfImage; var ACanvas: TLazCanvas; AForm: TCustomForm);
 var
   lColor: TColor;
@@ -729,7 +793,11 @@ begin
   ACanvas.SaveState;
   ACanvas.ResetCanvasState;
   lColor := AForm.Color;
-  if (lColor <> clForm) and (lColor <> clDefault) then
+  { 内嵌窗体的白底应跟宿主主题：顶层窗体保留应用显式设的颜色，但作为
+    子窗口承载一页内容的窗体，clWhite 只是“默认页面底”的写法。 }
+  if (AForm.Parent <> nil) and (lColor = clWhite) then
+    lColor := ColorToRGB(clForm)
+  else if (lColor <> clForm) and (lColor <> clDefault) then
     lColor := ColorToRGB(lColor)
   else
     lColor := ColorToRGB(clForm);
@@ -914,6 +982,165 @@ begin
   {$endif}
 end;
 
+procedure CDNormalizeControlPaletteColor(AControl: TControl);
+begin
+  if AControl = nil then Exit;
+  { light-blue 是默认外观，保留应用写的白色；其余预设都是“整窗换肤”，
+    显式白底不归一就会在深色/森林等主题下留一块白页。 }
+  if GetCDFlatPaletteKind = fpkLightBlue then Exit;
+  if AControl.Color = clWhite then
+    AControl.Color := clForm;
+end;
+
+{ 深色主题下，"应用自己写的浅色底"要不要跟着变暗？
+
+  这类颜色（控件画廊第 10 页那块 clSkyBlue 内容面板就是）是显式 RGB，名义
+  上和调色板无关，本不该被改写；可整窗换肤之后它会在深色界面里留一块刺眼的
+  亮块，而且上面由调色板决定的浅色文字（clWindowText）正好和它撞成"浅字压
+  浅底"，几乎看不见。
+
+  折中做法是只在"铺底色"这一步适配：控件自己的 Color 一律不动（切回浅色主
+  题颜色自然复原），填背景 / 擦背景时按色相把它压到当前调色板的亮度附近 ——
+  保留 22% 的原色偏移，块与块、块与面板之间仍然分得出来。 }
+{ 相对亮度（0..255），用来判断"文字和底色是不是撞在一起了"。 }
+function CDLuminance(ARGB: TColorRef): Integer;
+begin
+  Result := ((ARGB and $FF) * 299 + ((ARGB shr 8) and $FF) * 587
+    + ((ARGB shr 16) and $FF) * 114) div 1000;
+end;
+
+function CDPaletteIsDark: Boolean;
+begin
+  Result := CDLuminance(ColorToRGB(GetDefaultDrawer().FallbackPalette.Form)) < 128;
+end;
+
+function CDAdaptBackgroundColor(AColor: TColor): TColor;
+const
+  CKeepPercent = 22;
+var
+  lSrc, lFace: TColorRef;
+  lR, lG, lB, lFR, lFG, lFB: Integer;
+begin
+  Result := AColor;
+  { 系统色（clForm / clWindow / clBtnFace…）本来就按调色板解析，不必适配。 }
+  if (AColor = clNone) or (PtrInt(AColor) < 0) then Exit;
+  if not CDPaletteIsDark then Exit;
+  lSrc := ColorToRGB(AColor);
+  lR := lSrc and $FF;
+  lG := (lSrc shr 8) and $FF;
+  lB := (lSrc shr 16) and $FF;
+  { 本来就偏暗的颜色在深色主题里并不刺眼，原样保留。 }
+  if (lR * 299 + lG * 587 + lB * 114) div 1000 < 140 then Exit;
+  lFace := ColorToRGB(GetDefaultDrawer().FallbackPalette.Form);
+  lFR := lFace and $FF;
+  lFG := (lFace shr 8) and $FF;
+  lFB := (lFace shr 16) and $FF;
+  lR := lFR + (lR - lFR) * CKeepPercent div 100;
+  lG := lFG + (lG - lFG) * CKeepPercent div 100;
+  lB := lFB + (lB - lFB) * CKeepPercent div 100;
+  Result := TColor(lR or (lG shl 8) or (lB shl 16));
+end;
+
+procedure CDRefreshBrushCache(ABrush: TBrush);
+var
+  lColor: TColor;
+begin
+  if ABrush = nil then Exit;
+  lColor := ABrush.Color;
+  if PtrInt(lColor) >= 0 then Exit;   // 显式 RGB，与调色板无关
+  ABrush.Color := clNone;
+  ABrush.Color := lColor;
+end;
+
+procedure CDRefreshControlBrushes(AWinControl: TWinControl);
+begin
+  if AWinControl = nil then Exit;
+  { 只刷 TWinControl 自己的擦除画刷。控件画布（Canvas.Brush）刻意不碰：
+    没有句柄的控件（隐藏的页面、还没显示过的子控件）取 Canvas 会为"量文字"
+    临时建一个 dummy DC，遍历整棵隐藏控件树时批量创建会把离屏图像的状态搞
+    坏，之后在渲染里 memcpy 到野指针（SIGSEGV）。画布画刷交给 graphics 那边
+    "系统色按真实 RGB 做缓存键"的修复 —— 主题一变键就变，句柄自然重建。 }
+  CDRefreshBrushCache(AWinControl.Brush);
+end;
+
+procedure CDRefreshControlEraseBrush(AWinControl: TWinControl);
+var
+  lColor, lResolved: TColor;
+begin
+  if AWinControl = nil then Exit;
+  CDNormalizeControlPaletteColor(AWinControl);
+  CDRefreshControlBrushes(AWinControl);
+  lColor := AWinControl.Color;
+  if lColor = clNone then Exit;
+  { SetColor only refreshes the cached brush when the value really changes;
+    toggling through clNone keeps the symbolic colour and fixes repeated
+    palette switches as well. }
+  lResolved := AWinControl.GetRGBColorResolvingParent;
+  AWinControl.Color := clNone;
+  AWinControl.Color := lColor;
+  { 擦背景的画刷也走同一个"深色适配"，否则 LCL 的 WMEraseBkgnd 会用原色
+    把 RenderWinControl 里铺好的底色整块盖回去（面板/标签的底色就是擦
+    出来的）。 }
+  AWinControl.Brush.Color := CDAdaptBackgroundColor(lResolved);
+end;
+
+procedure CDMarkControlTreeInvalid(ACDWinControl: TCDWinControl);
+var
+  i: Integer;
+  lInjected: TCDWinControl;
+  lWinControl: TWinControl;
+begin
+  if ACDWinControl = nil then Exit;
+  lWinControl := ACDWinControl.WinControl;
+  { 隐藏的控件（已经关闭、但实例还留着的控件画廊就是这种）不参与这轮刷新：
+    它们此刻没有有效的离屏图像，被标脏之后 `重新显示` 时会拿上一帧的图像
+    去 CanvasCopyRect，源缓冲区已经释放 —— 表现就是切几次配色再打开页面
+    直接 SIGSEGV（memcpy 到野指针）。显示的时候 LCL 自己会发 Invalidate，
+    那时再按当前调色板重画。 }
+  if ACDWinControl.InvalidateCount < 1 then ACDWinControl.InvalidateCount := 1;
+  CDRefreshControlEraseBrush(lWinControl);
+  if ACDWinControl.CDControlInjected and (ACDWinControl.CDControl <> nil) and
+     (ACDWinControl.CDControl.Handle <> 0) then
+  begin
+    lInjected := TCDWinControl(ACDWinControl.CDControl.Handle);
+    if (lInjected <> nil) and (lInjected <> ACDWinControl) then
+    begin
+      if lInjected.InvalidateCount < 1 then lInjected.InvalidateCount := 1;
+      CDRefreshControlEraseBrush(lInjected.WinControl);
+    end;
+  end;
+  if ACDWinControl.Children <> nil then
+    for i := 0 to ACDWinControl.Children.Count - 1 do
+      CDMarkControlTreeInvalid(TCDWinControl(ACDWinControl.Children.Items[i]));
+end;
+
+procedure CDMarkFormTreeInvalid(AForm: TCustomForm);
+var
+  lList: TFPList;
+  lNode: TCDWinControl;
+  i: Integer;
+begin
+  if (AForm = nil) or (not AForm.HandleAllocated) then Exit;
+  lList := GetCDWinControlList(AForm);
+  if lList = nil then Exit;
+  for i := 0 to lList.Count - 1 do
+  begin
+    lNode := TCDWinControl(lList.Items[i]);
+    if lNode = nil then Continue;
+    CDMarkControlTreeInvalid(lNode);
+  end;
+end;
+
+procedure CDOHOSForceRepaint;
+var
+  i: Integer;
+begin
+  CDForceDrawAllControlBackgrounds := True;
+  for i := 0 to Screen.CustomFormCount - 1 do
+    if Screen.CustomForms[i] <> nil then
+      CDMarkFormTreeInvalid(Screen.CustomForms[i]);
+end;
+
 function RenderWinControl(var AImage: TLazIntfImage; var ACanvas: TLazCanvas;
   ACDWinControl: TCDWinControl; ACDForm: TCDForm;
   const AParentClip: TRect): Boolean;
@@ -937,9 +1164,12 @@ var
   lGroupCaptionMiddle: Integer;
   lCapHeight: Integer;
   {$ifdef CD_OHOS}
-  lCtlRect, lDmgRect, lLocalDmg, lFullRect, lFillRect: TRect;
+  lCtlRect, lDmgRect, lLocalDmg, lFullRect, lFillRect, lBlitRect: TRect;
   {$endif}
   lParentClipRect: TRect;
+  { 本帧要用的底色（深色主题下会把应用写的浅色底压暗）。 }
+  lBgColor: TColor;
+  lSavedTextBg: TColor;
   lFontSource: TControl;
   lFontHeight: Integer;
   lTBState: TCDToolBarStateEx;
@@ -971,6 +1201,10 @@ begin
   {$endif}
 
   if lWinControl.Visible = False then Exit;
+  { 控件画廊这类“建好后再显示”的页面是 TPanel，ShowHide 不一定走到；
+    在真正绘制前再归一一次，保证非默认调色板下 clWhite 页面不会留白。 }
+  CDNormalizeControlPaletteColor(lWinControl);
+
 
   { A zero-sized control would create a zero-dimension TLazIntfImage
     in UpdateImageAndCanvas, whose FLineStarts table is never built --
@@ -1017,7 +1251,7 @@ begin
 
   // Disable the drawing itself, but keep the window org and region operations
   // or else clicking and other things are broken
-  lDrawControl := ACDWinControl.IsControlBackgroundVisible();
+  lDrawControl := ACDWinControl.IsControlBackgroundVisible() or CDForceDrawAllControlBackgrounds;
 
   // Save the Canvas state
   ACanvas.SaveState;
@@ -1116,6 +1350,21 @@ begin
     lControlCanvas := ACDWinControl.ControlCanvas;
     ACDWinControl.InvalidateCount := 0;
 
+    { 底色统一在这里算一次：深色主题下应用写的浅色底按调色板压暗，浅色主题
+      下原样返回。擦背景的画刷同步成同一个值 —— 后面的 WMEraseBkgnd 会用它
+      重新铺满客户区，用原色就等于把这里铺的底色盖掉。 }
+    lBgColor := CDAdaptBackgroundColor(lWinControl.GetRGBColorResolvingParent());
+    lWinControl.Brush.Color := lBgColor;
+
+    { 控件离屏画布上的字体颜色初始是"未设置"（FPColor 全 0 = 纯黑）。多数
+      控件在 Paint 里会自己 Assign 字体，等于顺手把颜色解析了；但 TToolButton
+      这类控件只把标题递给 ThemeServices.DrawText，从不碰 Canvas.Font ——
+      于是工具栏文字永远用默认黑。绘制前按控件自己的 Font.Color 先播一次
+      种子，控件自己的 Paint 之后仍然可以覆盖。 }
+    if (lControlCanvas.Font <> nil) and (lWinControl.Font.Color <> clNone) then
+      lControlCanvas.Font.FPColor :=
+        TColorToFPColor(ColorToRGB(lWinControl.Font.Color));
+
     {$ifdef CD_OHOS}
     { 控件离屏图（ControlImage）跨帧保留：尺寸不变时 UpdateImageAndCanvas
       不会重建它，于是上一帧的像素一直留在里面。VirtualTreeView 这类控件的
@@ -1129,8 +1378,7 @@ begin
     lControlCanvas.SaveState;
     try
       lControlCanvas.Brush.Style := bsSolid;
-      lControlCanvas.Brush.FPColor :=
-        TColorToFPColor(lWinControl.GetRGBColorResolvingParent());
+      lControlCanvas.Brush.FPColor := TColorToFPColor(lBgColor);
       lControlCanvas.Pen.Style := psClear;
       lControlCanvas.FillRect(lFillRect);
     finally
@@ -1145,7 +1393,7 @@ begin
       // Erase the background of TPanel controls, since it can draw it's own border, but fails to draw it's own background
       // and also erase the background for TTabSheet (children of TPageControl) and TCustomPage (children of TNotebook)
       lControlCanvas.SaveState;
-      lControlCanvas.Brush.FPColor := TColorToFPColor(lWinControl.GetRGBColorResolvingParent());
+      lControlCanvas.Brush.FPColor := TColorToFPColor(lBgColor);
       lControlCanvas.Pen.FPColor := lControlCanvas.Brush.FPColor;
       {$ifdef CD_OHOS}
       lTMark := GetTickCount64;
@@ -1170,8 +1418,16 @@ begin
     {$ifdef CD_OHOS}
     lTMark := GetTickCount64;
     {$endif}
-    LCLSendEraseBackgroundMsg(lWinControl, struct.hdc);
-    LCLSendPaintMsg(lWinControl, struct.hdc, @struct);
+    { 把当前控件的底色告诉 SetTextColor：面板标题这类写死黑字在深色底上
+      会被换成调色板的文字色（见 TCDWidgetSet.SetTextColor）。 }
+    lSavedTextBg := CDOhosTextBgColor;
+    CDOhosTextBgColor := lBgColor;
+    try
+      LCLSendEraseBackgroundMsg(lWinControl, struct.hdc);
+      LCLSendPaintMsg(lWinControl, struct.hdc, @struct);
+    finally
+      CDOhosTextBgColor := lSavedTextBg;
+    end;
     {$ifdef CD_OHOS}
     lPaintMs := LongInt(GetTickCount64 - lTMark);
     {$endif}
@@ -1227,14 +1483,22 @@ begin
     else
       lLocalDmg := Rect(lDmgRect.Left - lFullRect.Left, lDmgRect.Top - lFullRect.Top,
         lDmgRect.Right - lFullRect.Left, lDmgRect.Bottom - lFullRect.Top);
+    { 源必须真的有一块可读的像素：控件在"重新显示 + 换过配色"这种路径上可能
+      还没建出离屏图（ControlImage / ControlCanvas 为 nil），或者图像尺寸落后
+      于控件尺寸（刚被 SetBounds 放大）。直接 CanvasCopyRect 会按控件尺寸从
+      一块更小的缓冲区里 memcpy，读到映射区外就是 SIGSEGV。 }
+    ClampToControlImage(ACDWinControl, lLocalDmg);
     if (lLocalDmg.Right > lLocalDmg.Left) and (lLocalDmg.Bottom > lLocalDmg.Top) then
       ACanvas.CanvasCopyRect(ACDWinControl.ControlCanvas,
         lLocalDmg.Left, lLocalDmg.Top, lLocalDmg.Left, lLocalDmg.Top,
         lLocalDmg.Right - lLocalDmg.Left, lLocalDmg.Bottom - lLocalDmg.Top);
   end;
   {$else}
-  ACanvas.CanvasCopyRect(ACDWinControl.ControlCanvas, 0, 0, 0, 0,
-    lWinControl.Width, lWinControl.Height);
+  lBlitRect := Rect(0, 0, lWinControl.Width, lWinControl.Height);
+  ClampToControlImage(ACDWinControl, lBlitRect);
+  if (lBlitRect.Right > lBlitRect.Left) and (lBlitRect.Bottom > lBlitRect.Top) then
+    ACanvas.CanvasCopyRect(ACDWinControl.ControlCanvas, 0, 0, 0, 0,
+      lBlitRect.Right, lBlitRect.Bottom);
   {$endif}
   {$ifdef CD_OHOS}
   lBlitMs := LongInt(GetTickCount64 - lTMark);
@@ -1313,7 +1577,7 @@ begin
         ACanvas.Font.Size := lWinControl.Font.Size;
         if ACanvas.Font.Size <= 0 then
           ACanvas.Font.Size := lGroupPoints;
-        ACanvas.Font.FPColor := TColorToFPColor(clBtnText);
+        ACanvas.Font.FPColor := TColorToFPColor(ColorToRGB(clBtnText)); { follow active palette }
         { 垂直居中到 DrawGroupBox 画的那条边框线上：那条线在
           FCaptionMiddle = 字形像素高的一半（lGroupCaptionMiddle）处，
           标题上下各占一半，跟 GTK/Win32 的画法一致。 }
@@ -1355,6 +1619,38 @@ end;
   覆盖掉（实测第5页工具栏完全空白）。这里用 TFPCustomCanvas 原语绘制，
   避免 DrawToolBar 的 TCanvas 参数与 TLazCanvas 不兼容。 }
 
+{ TCustomGrid（TDBGrid / TStringGrid / TDrawGrid）的 bsSingle 边框。
+
+  原生后端由窗口系统的 WS_BORDER 画这条边；customdrawn 后端没有原生边框，
+  TCustomGrid.Paint 又只在 Flat=True 时才自己画（TDBGrid 的 Flat 默认 False，
+  它指望 widgetset 画）—— 结果就是网格在界面上一条边都没有，和旁边的编辑框、
+  面板、分组框完全不是一套视觉，用户反馈"grid 没了边框"。
+
+  位置与 TCustomGrid.DrawBorder 一致：控件矩形最外一圈 1px，颜色取当前配色的
+  WindowFrame，跟着配色切换走。 }
+procedure CDOhosDrawControlFrame(ACDForm: TCDForm; const ARect: TRect;
+  AWinControl: TWinControl);
+var
+  lColor: TColor;
+  R: TRect;
+begin
+  if (ACDForm = nil) or (ACDForm.Image = nil) or (AWinControl = nil) then Exit;
+  if not (AWinControl is TCustomGrid) then Exit;
+  if TCustomGrid(AWinControl).BorderStyle <> bsSingle then Exit;
+  if (ARect.Right - ARect.Left < 4) or (ARect.Bottom - ARect.Top < 4) then Exit;
+
+  lColor := ColorToRGB(GetDefaultDrawer().FallbackPalette.WindowFrame);
+
+  R := Rect(ARect.Left, ARect.Top, ARect.Right, ARect.Top + 1);
+  CDOhosFillImageRect32(ACDForm.Image, R, lColor);
+  R := Rect(ARect.Left, ARect.Bottom - 1, ARect.Right, ARect.Bottom);
+  CDOhosFillImageRect32(ACDForm.Image, R, lColor);
+  R := Rect(ARect.Left, ARect.Top, ARect.Left + 1, ARect.Bottom);
+  CDOhosFillImageRect32(ACDForm.Image, R, lColor);
+  R := Rect(ARect.Right - 1, ARect.Top, ARect.Right, ARect.Bottom);
+  CDOhosFillImageRect32(ACDForm.Image, R, lColor);
+end;
+
 procedure RenderWinControlAndChildren(var AImage: TLazIntfImage;
   var ACanvas: TLazCanvas; ACDWinControl: TCDWinControl; ACDForm: TCDForm;
   const AParentClip: TRect);
@@ -1371,6 +1667,12 @@ begin
   if ACDWinControl.Children <> nil then
     RenderChildWinControls(AImage, ACanvas, ACDWinControl.Children,
       ACDForm, ChildClip);
+
+  {$ifdef CD_OHOS}
+  { 边框必须画在子控件之后：网格右侧的竖滚动条正好压在控件矩形的最右一列，
+    先画就被它盖掉了。 }
+  CDOhosDrawControlFrame(ACDForm, ChildClip, ACDWinControl.WinControl);
+  {$endif}
 end;
 
 {$ifdef CD_OHOS}
@@ -1411,7 +1713,9 @@ var
   struct : TPaintStruct;
   lWindowHandle: TCDForm;
   lFormCanvas: TLazCanvas;
+  lSavedTextBg: TColor;
   lDrawControl: Boolean;
+  lFocusPos: TPoint;
   T0: QWord;
 begin
   lWindowHandle := TCDForm(AForm.Handle);
@@ -1462,7 +1766,7 @@ begin
     控件状态变了、屏幕停在旧画面上。表现为"整屏面板翻页/切换后画面不刷新"。 }
   lDrawControl := True;
   {$else}
-  lDrawControl := lWindowHandle.IsControlBackgroundVisible() or (AForm.Height < AImage.Height);
+  lDrawControl := lWindowHandle.IsControlBackgroundVisible() or (AForm.Height < AImage.Height) or CDForceDrawAllControlBackgrounds;
   {$endif}
   if Assigned(CDWidgetset.DisableFormBackgroundDrawingProc) then
   begin
@@ -1508,6 +1812,15 @@ begin
     struct.hdc := HDC(lFormCanvas);
     Inc(CDFormPaintCount);
 
+    { 窗体画布同时也是所有 TGraphicControl 的画布，它的字体颜色初始是"未设置"
+      （FPColor 全 0 = 纯黑）。TLabel 这类控件会在 Paint 里 Assign 自己的
+      字体，颜色顺带被解析；但 TToolButton 只把标题递给 ThemeServices.DrawText，
+      一次都不碰 Canvas.Font —— 于是整个工具栏永远用这团黑：浅色主题下碰巧
+      看得过去，切到深色主题就是黑字压深色底。这里先用窗体自己的 Font.Color
+      播一次种子，控件自己的 Paint 之后仍然可以覆盖。 }
+    if (lFormCanvas.Font <> nil) and (AForm.Font.Color <> clNone) then
+      lFormCanvas.Font.FPColor := TColorToFPColor(ColorToRGB(AForm.Font.Color));
+
     {$ifdef CD_OHOS}
     { 窗体自身的 WM_PAINT 走 LCL 的 PaintControls，它会把所有 TGraphicControl
       （标签、图形控件）整块重画一遍，完全不管脏矩形 —— 拖动一个 640x420 的
@@ -1525,9 +1838,15 @@ begin
     {$endif}
 
     T0 := GetTickCount64;
+    { 窗体画布上画的都是 TGraphicControl（标签、工具按钮…），它们的底色
+      就是窗体底色 —— 同样告诉 SetTextColor，写死的深色文字才不会在深色
+      主题下消失。 }
+    lSavedTextBg := CDOhosTextBgColor;
+    CDOhosTextBgColor := CDAdaptBackgroundColor(AForm.GetRGBColorResolvingParent);
     try
       LCLSendPaintMsg(AForm, struct.hdc, @struct);
     finally
+      CDOhosTextBgColor := lSavedTextBg;
       ACanvas.Clipping := False;
       Inc(OHOSPerfFormPaintMS, LongInt(GetTickCount64 - T0));
     end;
@@ -1554,6 +1873,28 @@ begin
   // The strip is drawn last: it must cover whatever the client paint spilled
   // into the top rows of the window.
   CDDrawMenuBar(lWindowHandle, ACanvas);
+
+  { Keyboard (Tab) focus ring for a standard LCL button. Such a button
+    paints itself, so neither the drawer nor RenderWinControl sees it;
+    draw the ring onto the composited form image. }
+  if CDKeyboardNavFocus and (CDFocusedButton <> nil) and
+     (GetParentForm(CDFocusedButton) = AForm) and
+     CDFocusedButton.Visible and CDFocusedButton.Enabled then
+  begin
+    lFocusPos := FindControlPositionRelativeToTheForm(CDFocusedButton);
+    ACanvas.Clipping := False;
+    ACanvas.BaseWindowOrg := Point(0, 0);
+    ACanvas.WindowOrg := Point(0, 0);
+    ACanvas.Pen.Style := psSolid;
+    { TColor is $00BBGGRR: $000A84FF is a 2px orange accent ring. }
+    ACanvas.Pen.FPColor := TColorToFPColor($000A84FF);
+    ACanvas.Pen.Width := 2;
+    ACanvas.Brush.Style := bsClear;
+    ACanvas.Rectangle(lFocusPos.X, lFocusPos.Y + lWindowHandle.MenuHeight,
+      lFocusPos.X + CDFocusedButton.Width,
+      lFocusPos.Y + lWindowHandle.MenuHeight + CDFocusedButton.Height);
+    ACanvas.Pen.Width := 1;
+  end;
 
 end;
 
@@ -1891,14 +2232,6 @@ begin
 end;
 
 procedure CDOhosDrawWindowFrame(ABase: TCDForm; AWI: TCDNonNativeForm);
-const
-  { Literal colours: system colours do not survive TColorToFPColor here. }
-  CDFrameBorderC = $007E7E7E;  // 边框
-  CDFrameFace    = $00EBEBEB;  // 标题栏底色（与对话框面板一致）
-  CDFrameLine    = $00BEBEBE;  // 标题栏下的分隔线
-  CDFBtnFace     = $00D9D9D9;  // 关闭按钮底色
-  CDFBtnBorder   = $00808080;
-  CDFBtnGlyph    = $0036342E;  // × 颜色 = 文字色
 var
   C: TLazCanvas;
   DC: HDC;
@@ -1906,11 +2239,27 @@ var
   bx0, by0, bx1, by1, I, GX, GY, Sz2: Integer;
   Cap: string;
   Sz: TSize;
+  { 边框 / 标题栏 / 关闭按钮的颜色全部取当前配色的实时值。
+    以前是写死的浅色字面量（$00EBEBEB 标题栏、clBlack 标题字）：切到深色
+    配色后标题栏还是浅灰、标题文字还是黑的，和整个界面完全脱节 —— 用户反馈
+    "深色配色时，窗口的文字是黑色的"。 }
+  lPal: TCDColorPalette;
+  CDFrameBorderC, CDFrameFace, CDFrameLine: TColor;
+  CDFBtnFace, CDFBtnBorder, CDFBtnGlyph, CDTitleText: TColor;
 begin
   if (ABase = nil) or (ABase.Canvas = nil) or (ABase.Canvas.Image = nil) then Exit;
   if (AWI = nil) or (AWI.LCLForm = nil) or (not AWI.Visible) then Exit;
   if AWI.Maximized then Exit;
   if not CDOhosIsManagedWindow(AWI.LCLForm) then Exit;
+
+  lPal := GetDefaultDrawer().FallbackPalette;
+  CDFrameBorderC := ColorToRGB(lPal.WindowFrame);
+  CDFrameFace    := ColorToRGB(lPal.ActiveCaption);
+  CDFrameLine    := ColorToRGB(lPal.BtnShadow);
+  CDFBtnFace     := ColorToRGB(lPal.BtnFace);
+  CDFBtnBorder   := ColorToRGB(lPal.BtnShadow);
+  CDFBtnGlyph    := ColorToRGB(lPal.CaptionText);
+  CDTitleText    := ColorToRGB(lPal.CaptionText);
 
   B := CDOhosFrameBorder;
   TH := CDOhosTitleHeight;
@@ -1962,7 +2311,7 @@ begin
     DC := HDC(C);
     if CDMenuStripFont(AWI) <> 0 then
       CDWidgetset.SelectObject(DC, CDMenuStripFont(AWI));
-    CDWidgetset.SetTextColor(DC, TColorRef(ColorToRGB(clBlack)));
+    CDWidgetset.SetTextColor(DC, TColorRef(CDTitleText));
     Sz.cx := 0;
     Sz.cy := 0;
     CDWidgetset.GetTextExtentPoint(DC, PChar(Cap), Length(Cap), Sz);
@@ -1981,12 +2330,6 @@ begin
 end;
 
 procedure CDDrawMenuBar(ACDForm: TCDForm; ACanvas: TLazCanvas);
-const
-  { Literal colours: system colours ($80000000 and up) do not survive
-    TColorToFPColor on this backend -- clBtnFace turned out near black. }
-  CDMenuBack = $00F0F0F0;  // #F0F0F0
-  CDMenuHot = $00FFE8CC;   // #CCE8FF, the highlight used by the popup menu
-  CDMenuLine = $00BEBEBE;  // #BEBEBE hairline against the client area
 var
   M: TMainMenu;
   I, N, Y: Integer;
@@ -1994,9 +2337,19 @@ var
   Sz: TSize;
   lDC: HDC;
   R: TRect;
+  lPal: TCDColorPalette;
+  lBack, lLine, lHot, lText: TColor;
 begin
   if (ACDForm = nil) or (ACanvas = nil) or (ACanvas.Image = nil) then Exit;
   if ACDForm.MenuHeight <= 0 then Exit;
+
+  { The strip and its captions must follow the active palette. Fixed
+    light-theme literals left the menu bar white after a runtime switch. }
+  lPal := GetDefaultDrawer().FallbackPalette;
+  lBack := ColorToRGB(lPal.MenuBar);
+  lLine := ColorToRGB(lPal.BtnShadow);
+  lHot := ColorToRGB(lPal.MenuHighlight);
+  lText := ColorToRGB(lPal.MenuText);
 
   { The strip belongs to the window, not to any control: draw it in absolute
     image coordinates, with no origin and no clipping left over from the last
@@ -2011,9 +2364,9 @@ begin
   ACanvas.BaseWindowOrg := Point(0, 0);
   ACanvas.WindowOrg := Point(0, 0);
 
-  ACanvas.Brush.FPColor := CDColorToFP(CDMenuBack);
+  ACanvas.Brush.FPColor := CDColorToFP(lBack);
   ACanvas.FillRect(0, 0, ACanvas.Image.Width, ACDForm.MenuHeight);
-  ACanvas.Brush.FPColor := CDColorToFP(CDMenuLine);
+  ACanvas.Brush.FPColor := CDColorToFP(lLine);
   ACanvas.FillRect(0, ACDForm.MenuHeight - 1, ACanvas.Image.Width, ACDForm.MenuHeight);
 
   M := ACDForm.LCLForm.Menu;
@@ -2025,7 +2378,7 @@ begin
   { LCL's own canvas sets the text colour before every draw; this manual path
     has to do it too, otherwise the caption keeps whatever colour the last
     control selected (white, typically). }
-  CDWidgetset.SetTextColor(lDC, TColorRef(ColorToRGB(clBlack)));
+  CDWidgetset.SetTextColor(lDC, TColorRef(lText));
 
   N := -1;
   for I := 0 to M.Items.Count - 1 do
@@ -2036,7 +2389,7 @@ begin
     R := ACDForm.MenuRects[N];
     if N = ACDForm.MenuHoverIndex then
     begin
-      ACanvas.Brush.FPColor := CDColorToFP(CDMenuHot);
+      ACanvas.Brush.FPColor := CDColorToFP(lHot);
       ACanvas.FillRect(R.Left + 1, 1, R.Right - 1, ACDForm.MenuHeight - 1);
     end;
     Cap := RemoveAccelChars(M.Items[I].Caption);
@@ -3021,6 +3374,10 @@ function TCDForm.GetWinControl: TWinControl;
 begin
   Result := LCLForm;
 end;
+
+initialization
+  { Palette/style switches report back here from customdrawn_common. }
+  CDForceRepaintProc := @CDOHOSForceRepaint;
 
 end.
 

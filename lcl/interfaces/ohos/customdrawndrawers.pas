@@ -203,6 +203,10 @@ type
     { 文字区（扣掉两条滚动条之后）的高度。DrawCaret 用它判断光标是否还在
       可视区内 —— 用 ClientHeight 判断会让滚动后的光标画到滚动条/边框上。 }
     TextAreaH: Integer;
+    { 文字区（扣掉滚动条、左右内边距和 RightTextMargin 之后）的宽度。
+      DrawEdit 用它裁剪每一段文字，DrawCaret 用它把光标挡在文字区内，
+      否则长行会画到右边距、边框或 ComboBox 的下拉按钮上。 }
+    TextAreaW: Integer;
     PasswordChar: Char;
     // customizable extra margins, zero is the base value
     LeftTextMargin, RightTextMargin: Integer;
@@ -555,6 +559,12 @@ var
   CDWLTextOutProc: TCDWLTextOutProc = nil;
   CDWLCaptionMiddleProc: TCDWLCaptionMiddleProc = nil;
 
+  { Keyboard (Tab) focus indicator for LCL buttons. Pointer clicks and
+    Return/Space clear it, so the ring never lingers after a click. }
+  CDKeyboardNavFocus: Boolean = False;
+  CDFocusedButton: TCustomButton = nil;
+procedure CDSetButtonFocusMark(AButton: TCustomButton; AApply: Boolean);
+
 procedure RegisterDrawer(ADrawer: TCDDrawer; AStyle: TCDDrawStyle);
 function GetDefaultDrawer: TCDDrawer;
 function GetDrawer(AStyle: TCDDrawStyle): TCDDrawer;
@@ -747,6 +757,17 @@ end;
 var
   RegisteredDrawers: array[TCDDrawStyle] of TCDDrawer
     = (nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil);
+
+procedure CDSetButtonFocusMark(AButton: TCustomButton; AApply: Boolean);
+begin
+  if AApply then
+  begin
+    if AButton = nil then CDFocusedButton := nil
+    else CDFocusedButton := AButton;
+  end
+  else
+    CDFocusedButton := nil;
+end;
 
 procedure RegisterDrawer(ADrawer: TCDDrawer; AStyle: TCDDrawStyle);
 begin

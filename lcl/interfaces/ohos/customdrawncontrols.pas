@@ -1236,6 +1236,32 @@ type
 
 implementation
 
+{ CD_OHOS_FLAT: return the border colour of the active drawer's palette.
+  The flat drawer sets WindowFrame to the neutral flat border; the classic
+  drawer keeps the system window-frame colour. Using the palette keeps these
+  hand-painted widgetset controls in sync with the selected drawer style. }
+function FlatBorderColor: TColor;
+var
+  D: TCDDrawer;
+begin
+  D := GetDefaultDrawer();
+  if (D <> nil) and (D.Palette.WindowFrame <> 0) then
+    Result := D.Palette.WindowFrame
+  else
+    Result := clBtnShadow;
+end;
+
+function FlatHighlightColor: TColor;
+var
+  D: TCDDrawer;
+begin
+  D := GetDefaultDrawer();
+  if (D <> nil) and (D.Palette.color3DLight <> 0) then
+    Result := D.Palette.color3DLight
+  else
+    Result := clBtnHighlight;
+end;
+
 function CDUIScaleForHeight(AFontHeight: Integer): Double;
 var
   Ref: Integer;
@@ -1359,6 +1385,16 @@ begin
     字体从此冻结在当时的数值 —— 表现就是"分组框/复选组里面的字比外面小一圈"。
     这里每次绘制都按宿主现取的字体，两个坑一起绕开。 }
   FStateEx.Font := EffectiveFont;
+  { LCL resolves the control font colour once at creation (clWindowText /
+    clBtnText) and never re-resolves it when the flat palette is switched at
+    runtime. Re-apply the live drawer's text colour here so labels, groupbox
+    captions, checkboxes and radio buttons stay legible on dark palettes.
+    With the classic drawer this equals the native WindowText/BtnText colour,
+    so the original appearance is preserved. }
+  if csfEnabled in FState then
+    FStateEx.Font.Color := FDrawer.Palette.WindowText
+  else
+    FStateEx.Font.Color := FDrawer.Palette.GrayText;
   FStateEx.AutoSize := AutoSize;
 end;
 
@@ -2135,8 +2171,14 @@ begin
   lLineText := GetCurrentLine();
   lVisibleText := UTF8Copy(lLineText, FEditState.VisibleTextStart.X, Length(lLineText));
   { 文字区宽度：原来是整控件宽度，光标因此能滚到竖条底下那条看不见的带子里。
-    TextAreaWidth 已经把竖条扣掉了。 }
-  lAvailableWidth := TextAreaWidth;
+    TextAreaWidth 已经把竖条扣掉了，这里再把左右内边距和外部抽屉（可编辑
+    ComboBox 的下拉按钮）预留的 RightTextMargin 扣掉 —— DrawEdit 现在按这个
+    宽度裁剪文字，两边的账必须算成同一个数，否则"能放下的字数"比实际画出来
+    的少，光标就会停在按钮/边框底下。 }
+  lAvailableWidth := TextAreaWidth
+    - FDrawer.GetMeasures(TCDEDIT_LEFT_TEXT_SPACING)
+    - FDrawer.GetMeasures(TCDEDIT_RIGHT_TEXT_SPACING)
+    - FEditState.RightTextMargin;
   if lAvailableWidth < 1 then lAvailableWidth := 1;
   { 逐字符量。"能放下几个字"不能用 Canvas.TextFitInfo：它走 widgetset 的
     GetTextExtentExPoint，本后端没实现，返回的是个没用的数字，光标于是用
@@ -2153,16 +2195,25 @@ begin
   if lVisibleTextCharCount < 1 then lVisibleTextCharCount := 1;
   FEditState.VisibleTextStart.X := Max(FEditState.CaretPos.X-lVisibleTextCharCount+1, FEditState.VisibleTextStart.X);
 
-  { 横向偏移上限：超过"最长行 - 可视字符数"就没内容可显示了，删字之后
-    视图容易停在这种位置上，整块 memo 看起来是空的。 }
+  { 横向偏移上限：超过"当前行长度 - 可视字符数"就没有内容可显示了，删字之后
+    视图容易停在这种位置上，整块 memo 看起来是空的。
+
+    上限必须用**当前行**现算，不能读 DrawEdit 上一次绘制时发布的字段：那是
+    按旧文本长度算的，打完一个字它还是旧值，视图于是少滚一格，新字被裁在
+    文字区外面，看起来是"要再打一个字才显示"（Edit 和 grid 内置编辑器都中
+    这一枪）。DrawEdit 裁剪时用的是同一个式子，两边对得上。 }
+  lMaxStartX := UTF8Length(lLineText) - lVisibleTextCharCount + 1;
+  if lMaxStartX < 1 then lMaxStartX := 1;
+  { 有横条时再受滚动范围约束：条只能拖到"最长行滚完"为止，光标不能跑到
+    滚动条到头之后的位置。 }
   if ShowHScrollBar then
   begin
     lLongest := MeasureLongestLine(lLongestW);
-    lMaxStartX := CDCharsForPx(Canvas, lLongest, HScrollMaxPx) + 1;
+    lMaxStartX := Min(lMaxStartX, CDCharsForPx(Canvas, lLongest, HScrollMaxPx) + 1);
     if lMaxStartX < 1 then lMaxStartX := 1;
-    if FEditState.VisibleTextStart.X > lMaxStartX then
-      FEditState.VisibleTextStart.X := lMaxStartX;
   end;
+  if FEditState.VisibleTextStart.X > lMaxStartX then
+    FEditState.VisibleTextStart.X := lMaxStartX;
   if FEditState.VisibleTextStart.X < 1 then
     FEditState.VisibleTextStart.X := 1;
 
@@ -3164,7 +3215,14 @@ begin
   if FEditState.SelStart.X = ANewX then Exit;
   FEditState.SelStart.X := ANewX;
   if FEditState.SelLength = 0 then
+  begin
     FEditState.CaretPos.X := ANewX;
+    { 单行编辑同样要把视图带过去。ohos 的实际输入走的是 ArkTS 覆盖层：整串
+      文本先落到 Text 上，再把选区（插入点）送回来，所以这里就是"打完一个
+      字光标该不该右移"的唯一入口 —— 原来只有多行分支调了它，单行输入的
+      长文本因此停在开头，尾巴被裁在文字区外面。 }
+    DoManageVisibleTextStart;
+  end;
   Invalidate;
 end;
 
@@ -3330,7 +3388,14 @@ begin
   if FEditState.SelLength = ANewLength then Exit;
   FEditState.SelLength := ANewLength;
   if FEditState.SelLength = 0 then
+  begin
     FEditState.CaretPos.X := FEditState.SelStart.X;
+    FEditState.CaretPos.Y := FEditState.SelStart.Y;
+    { 覆盖层先送 SelStart、再送 SelLength：设 SelStart 时若还挂着旧选区，
+      插入点不会跟着走；选区收拢成 0 的这一下才是真正落点，视图要在这里
+      重新对齐，否则"划选后继续打字"会把新字留在可视区外。 }
+    DoManageVisibleTextStart;
+  end;
   Invalidate;
 end;
 
@@ -5151,17 +5216,28 @@ var
   i, StartCol, Col, Row, MaxDay, DayNum, ColDow: Integer;
   S: string;
   IsSel, IsToday, OtherMonth: Boolean;
+  CalText, CalDisabled, CalBg, CalHeader, CalHeadText, CalSelBg, CalSelText: TColor;
 begin
+  { Resolve system colours through the live palette. Writing clWindowText or
+    clBtnFace straight to TCanvas stores an FPColor fixed at creation time,
+    so the calendar kept light chrome and black captions on dark palettes. }
+  CalText := ColorToRGB(clWindowText);
+  CalDisabled := ColorToRGB(clGrayText);
+  CalBg := ColorToRGB(clWindow);
+  CalHeader := ColorToRGB(clBtnFace);
+  CalHeadText := ColorToRGB(clBtnText);
+  CalSelBg := ColorToRGB(clHighlight);
+  CalSelText := ColorToRGB(clHighlightText);
   C := Canvas;
   { 用 LCL 控件的字体：注入型控件的 CD 层 Font 不随 LCL Font.Size 变化，
     导致日历字比旁边的复选组大一圈。与 TCDListView.Paint 保持一致。 }
   C.Font.Assign(EffectiveFont);
   C.Brush.Style := bsSolid;
-  C.Brush.Color := clWindow;
+  C.Brush.Color := CalBg;
   C.FillRect(ClientRect);
 
   { frame }
-  C.Pen.Color := clBtnShadow;
+  C.Pen.Color := FlatBorderColor;
   C.Brush.Style := bsClear;
   C.Rectangle(0, 0, ClientWidth, ClientHeight);
   C.Brush.Style := bsSolid;
@@ -5170,7 +5246,7 @@ begin
 
   { title strip }
   R := HeaderRect;
-  C.Brush.Color := clBtnFace;
+  C.Brush.Color := CalHeader;
   C.FillRect(R);
   AR := Rect(R.Left + CDScale(2), R.Top + CDScale(2),
     R.Left + CDScale(20), R.Bottom - CDScale(2));
@@ -5179,13 +5255,13 @@ begin
     R.Right - CDScale(2), R.Bottom - CDScale(2));
   DrawTriangle(C, AR, False);
   S := Format('%d 年 %d 月', [Y, M]);
-  C.Font.Color := clBtnText;
+  C.Font.Color := CalHeadText;
   DrawTextClipped(C, Rect(R.Left + CDScale(22), R.Top,
     R.Right - CDScale(22), R.Bottom), S, taCenter);
 
   { weekday headings }
   R := WeekRowRect;
-  C.Brush.Color := $00F0F0F0;
+  C.Brush.Color := CalHeader;
   C.FillRect(R);
   for i := 0 to 6 do
   begin
@@ -5193,7 +5269,7 @@ begin
     CR := CellRect(i, 0);
     CR.Top := R.Top;
     CR.Bottom := R.Bottom;
-    C.Font.Color := IfThen((ColDow = 0) or (ColDow = 6), $000000C0, clWindowText);
+    C.Font.Color := IfThen((ColDow = 0) or (ColDow = 6), $000000C0, CalText);
     DrawTextClipped(C, CR, ShortDays[ColDow], taCenter);
   end;
 
@@ -5216,20 +5292,20 @@ begin
 
     if IsSel then
     begin
-      C.Brush.Color := clHighlight;
+      C.Brush.Color := CalSelBg;
       C.FillRect(CR);
-      C.Font.Color := clHighlightText;
+      C.Font.Color := CalSelText;
     end
     else
     begin
-      C.Brush.Color := clWindow;
+      C.Brush.Color := CalBg;
       C.FillRect(CR);
       if OtherMonth then
         C.Font.Color := $00A0A0A0
       else if (Col = 5) or (Col = 6) then
         C.Font.Color := $000000C0
       else
-        C.Font.Color := clWindowText;
+        C.Font.Color := CalText;
     end;
 
     if IsToday and not IsSel then
@@ -5896,19 +5972,22 @@ begin
     同步的（细节见 TCDControl.EffectiveFont 的注释）。 }
   ACanvas.Font.Assign(EffectiveFont);
 
-  { background }
+  { background: the control's own Color (clWindow by default) }
   ACanvas.Brush.Style := bsSolid;
-  ACanvas.Brush.Color := clWindow;
+  if (FLCL <> nil) and (FLCL.Color <> clNone) then
+    ACanvas.Brush.Color := FLCL.Color
+  else
+    ACanvas.Brush.Color := clWindow;
   ACanvas.FillRect(ClientRect);
 
   { sunken frame }
   ACanvas.Pen.Style := psSolid;
   ACanvas.Pen.Width := 1;
-  ACanvas.Pen.Color := clBtnShadow;
+  ACanvas.Pen.Color := FlatBorderColor;
   ACanvas.MoveTo(0, 0);
   ACanvas.LineTo(ClientWidth - 1, 0);
   ACanvas.LineTo(ClientWidth - 1, ClientHeight - 1);
-  ACanvas.Pen.Color := clBtnHighlight;
+  ACanvas.Pen.Color := FlatHighlightColor;
   ACanvas.LineTo(0, ClientHeight - 1);
   ACanvas.LineTo(0, 0);
 
@@ -5961,11 +6040,11 @@ begin
     { raised 3D header cell }
     ACanvas.Brush.Color := clBtnFace;
     ACanvas.FillRect(CR);
-    ACanvas.Pen.Color := clBtnHighlight;
+    ACanvas.Pen.Color := FlatHighlightColor;
     ACanvas.MoveTo(CR.Left, CR.Bottom - 1);
     ACanvas.LineTo(CR.Left, CR.Top);
     ACanvas.LineTo(CR.Right - 1, CR.Top);
-    ACanvas.Pen.Color := clBtnShadow;
+    ACanvas.Pen.Color := FlatBorderColor;
     ACanvas.LineTo(CR.Right - 1, CR.Bottom - 1);
     ACanvas.LineTo(CR.Left, CR.Bottom - 1);
 
@@ -5994,7 +6073,7 @@ begin
     end;
   end;
 
-  ACanvas.Pen.Color := clBtnShadow;
+  ACanvas.Pen.Color := FlatBorderColor;
   ACanvas.MoveTo(2, AR.Bottom);
   ACanvas.LineTo(AR.Right, AR.Bottom);
 end;
@@ -6009,6 +6088,7 @@ var
   S: string;
   ImgIdx: Integer;
   Box: TRect;
+  RowBg, RowFg, SelBg, SelFg: TColor;
 begin
   if (AIndex < 0) or (AIndex >= ItemCount) then Exit;
 
@@ -6032,18 +6112,35 @@ begin
       Sel := True;
     Checked := It.Checked and FLCL.Checkboxes;
 
+    { Row colours belong to the control: Color for the background and
+      Font.Color for text. Only the selection band comes from the palette. }
+    RowBg := clWindow;
+    RowFg := clWindowText;
+    if FLCL <> nil then
+    begin
+      if FLCL.Color <> clNone then RowBg := FLCL.Color;
+      RowFg := FLCL.Font.Color;
+    end;
+    SelBg := clHighlight;
+    SelFg := clHighlightText;
+    if (FLCL <> nil) and (not FLCL.Focused) then
+    begin
+      SelBg := $00C0C0C0;
+      SelFg := RowFg;
+    end;
+
     { highlight }
     if Sel then
     begin
-      ACanvas.Brush.Color := clHighlight;
+      ACanvas.Brush.Color := SelBg;
       ACanvas.FillRect(ARect);
-      ACanvas.Font.Color := clHighlightText;
+      ACanvas.Font.Color := SelFg;
     end
     else
     begin
-      ACanvas.Brush.Color := clWindow;
+      ACanvas.Brush.Color := RowBg;
       ACanvas.FillRect(ARect);
-      ACanvas.Font.Color := clWindowText;
+      ACanvas.Font.Color := RowFg;
     end;
     ACanvas.Brush.Style := bsSolid;
 
@@ -6063,7 +6160,7 @@ begin
       Box := Rect(X + 4, (ARect.Top + ARect.Bottom) div 2 - 7,
         X + 18, (ARect.Top + ARect.Bottom) div 2 + 7);
       ACanvas.Brush.Color := clWindow;
-      ACanvas.Pen.Color := clBtnShadow;
+      ACanvas.Pen.Color := FlatBorderColor;
       ACanvas.Rectangle(Box);
       if Checked then
       begin
@@ -6119,7 +6216,7 @@ begin
 
     if IsFocused then
     begin
-      ACanvas.Pen.Color := IfThen(Sel, clHighlightText, clWindowText);
+      ACanvas.Pen.Color := IfThen(Sel, SelFg, RowFg);
       ACanvas.Pen.Style := psDot;
       ACanvas.Brush.Style := bsClear;
       ACanvas.Rectangle(ARect.Left, ARect.Top, ARect.Right, ARect.Bottom);
@@ -6161,16 +6258,28 @@ begin
 
   R := Rect(CX, CY, CX + CellW, CY + CellH);
 
-  ACanvas.Brush.Color := clWindow;
+  { Same colour rules as report rows. }
+  if (FLCL.Color <> clNone) then
+    ACanvas.Brush.Color := FLCL.Color
+  else
+    ACanvas.Brush.Color := clWindow;
   ACanvas.FillRect(R);
   if It.Selected then
   begin
-    ACanvas.Brush.Color := clHighlight;
+    if FLCL.Focused then
+    begin
+      ACanvas.Brush.Color := clHighlight;
+      ACanvas.Font.Color := clHighlightText;
+    end
+    else
+    begin
+      ACanvas.Brush.Color := $00C0C0C0;
+      ACanvas.Font.Color := FLCL.Font.Color;
+    end;
     ACanvas.FillRect(R);
-    ACanvas.Font.Color := clHighlightText;
   end
   else
-    ACanvas.Font.Color := clWindowText;
+    ACanvas.Font.Color := FLCL.Font.Color;
 
   if (Img <> nil) and (It.ImageIndex >= 0) then
   begin

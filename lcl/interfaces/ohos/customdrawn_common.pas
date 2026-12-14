@@ -155,6 +155,50 @@ type
       AState: TCDControlState; AStateEx: TCDSpinStateEx); override;
   end;
 
+{ ---------------------------------------------------------------------------
+  Runtime style / palette switching (all three CustomDrawn backends)
+
+  TCDFlatPalette holds the eleven colours used by TCDDrawerFlat. SetCDFlatPalette
+  applies one preset (or a caller-built palette), reloads every registered
+  drawer's Palette+FallbackPalette and invalidates every top-level window so
+  the change is visible without recreating controls. SetCDDefaultStyle does the
+  same for a style switch. Both are safe to call from a button/menu handler.
+  --------------------------------------------------------------------------- }
+type
+  TCDFlatPalette = record
+    Accent, AccentHover, AccentPress: TColor;
+    Face, FaceAlt, HeaderBg: TColor;
+    Border, BorderStrong, Track: TColor;
+    Text, TextDisabled: TColor;
+  end;
+
+  TCDFlatPaletteKind = (
+    fpkLightBlue,   // current default
+    fpkDark,        // dark surface, light text
+    fpkWarmGray,    // warm neutral, muted accent
+    fpkForest,      // green accent
+    fkViolet,       // violet accent
+    fpkAmber,       // amber accent
+    fpkCustom       // caller-supplied palette
+  );
+
+{ Set by the backend at initialization. CustomDrawnProc cannot be used from
+  this unit (it already uses it), so the palette switch reports back through
+  this callback. }
+type
+  TCDForceRepaintProc = procedure;
+
+var
+  CDForceRepaintProc: TCDForceRepaintProc = nil;
+
+procedure SetCDDefaultStyle(AStyle: TCDDrawStyle);
+function GetCDDefaultStyle: TCDDrawStyle;
+procedure SetCDFlatPalette(APalette: TCDFlatPaletteKind);
+procedure SetCDFlatPaletteCustom(const APalette: TCDFlatPalette);
+function GetCDFlatPaletteKind: TCDFlatPaletteKind;
+function GetCDFlatPalette: TCDFlatPalette;
+function CDFlatPaletteOf(AKind: TCDFlatPaletteKind): TCDFlatPalette;
+
 implementation
 
 { Route drawer TextOut calls through the Wayland dual-font callback when it
@@ -819,6 +863,56 @@ begin
   ADest.Polygon(lPoints);
 end;
 
+{ DrawArrow 画的是三角形，墨迹盒并不是 ASize 见方的方框：
+    上/下箭头：宽 ASize，高 ASize div 2 + 1（down 的顶点还多 1px 起始偏移）
+    左/右箭头：宽 ASize div 2 + 1，高 ASize（right 的顶点多 1px 起始偏移）
+  按方框居中（(矩形 - ASize) div 2）会让三角形整体偏上 / 偏左 ASize div 4 像素。
+  滚动条按钮里 ASize = CDScale(7)，density 2 时就是 14px，偏差 3~4px —— 肉眼
+  一眼就能看出"箭头没居中"。CDArrowInkPos 按真实墨迹盒算偏移，让墨迹落在
+  AButton 的正中。 }
+function CDArrowInkPos(const AButton: TRect; ADirection: TCDControlState;
+  AArrowSize: Integer): TPoint;
+var
+  lW, lH, lOfsX, lOfsY, lHalf: Integer;
+begin
+  lHalf := AArrowSize div 2;
+  lOfsX := 0;
+  lOfsY := 0;
+  if (csfUpArrow in ADirection) or (csfDownArrow in ADirection) then
+  begin
+    lW := AArrowSize;
+    lH := lHalf + 1;
+    if csfDownArrow in ADirection then lOfsY := 1;  // 从 Y+1 起画
+  end
+  else
+  begin
+    lW := lHalf + 1;
+    lH := AArrowSize;
+    if csfRightArrow in ADirection then lOfsX := 1; // 从 X+1 起画
+  end;
+  Result.X := AButton.Left + (AButton.Right - AButton.Left - lW) div 2 - lOfsX;
+  Result.Y := AButton.Top + (AButton.Bottom - AButton.Top - lH) div 2 - lOfsY;
+end;
+
+{ 箭头尺寸 + 位置一次算好：尺寸先按按钮矩形留 2px 边钳位（滚动条比 17px 窄时
+  老代码会让三角形露到控件外面），再交给 CDArrowInkPos 居中。 }
+procedure CDArrowLayout(const AButton: TRect; ADirection: TCDControlState;
+  ADesiredSize: Integer; out APos: TPoint; out AArrowSize: Integer);
+var
+  lMax, lMargin: Integer;
+begin
+  lMax := Min(AButton.Right - AButton.Left, AButton.Bottom - AButton.Top);
+  lMargin := CDScale(2);
+  if lMax - lMargin * 2 >= 5 then Dec(lMax, lMargin * 2);
+  AArrowSize := ADesiredSize;
+  if AArrowSize > lMax then AArrowSize := lMax;
+  if AArrowSize < 4 then AArrowSize := 4;
+  { 极端窄的条（lMax < 4）：宁可把箭头压成一个点，也不能画到控件外面。 }
+  if AArrowSize > lMax then AArrowSize := lMax;
+  if AArrowSize < 1 then AArrowSize := 1;
+  APos := CDArrowInkPos(AButton, ADirection, AArrowSize);
+end;
+
 procedure TCDDrawerCommon.DrawSmallCloseButton(ADest: TCanvas; ADestPos: TPoint);
 begin
   ADest.Pen.Style := psSolid;
@@ -1155,6 +1249,16 @@ begin
     lCaretPixelPos := lCaretPixelPos
       + ADest.TextWidth(Copy(AStateEx.PreeditText, 1, lPreeditOffset));
   end;
+  { 光标必须留在文字区内。窄框里一长串预编辑文本（或可编辑 ComboBox 里被
+    下拉按钮吃掉右侧的情况）会把光标推到右边距、边框甚至按钮上。TextAreaW
+    由 DrawEdit 在调用我们之前填好；0 表示还没排版过，保持原样。 }
+  if (AStateEx.TextAreaW > 0)
+     and (lCaretPixelPos > GetMeasures(TCDEDIT_LEFT_TEXT_SPACING)
+                              + AStateEx.LeftTextMargin
+                              + AStateEx.TextAreaW) then
+    lCaretPixelPos := GetMeasures(TCDEDIT_LEFT_TEXT_SPACING)
+                      + AStateEx.LeftTextMargin
+                      + AStateEx.TextAreaW;
   ADest.Pen.Color := clBlack;
   ADest.Pen.Style := psSolid;
   ADest.Line(lCaretPixelPos, lLineTop, lCaretPixelPos, lLineTop+lCaptionHeight);
@@ -1180,6 +1284,28 @@ var
   lLongest: TCaption;
   lSBState: TCDPositionedCStateEx;
   lSBBmp: TBitmap;
+  { 文字区（控件矩形里真正能排字的范围）的宽度，以及逐段裁剪用的计数。 }
+  lTextAreaW, lDrawCount, lFitCount, lRemainingW: Integer;
+
+  { 从 lControlText 的第 AStartChar 个字符起，最多几个字能塞进 AMaxWidth
+    像素里。纯文本分支原来把这个循环写在行内，选区分支却把整段直接丢给
+    TextOut、靠 canvas 裁剪兜底 —— 而 canvas 裁剪是**控件矩形**而不是文字区，
+    于是选区右边的文字画过右边距、压到边框和 ComboBox 的下拉按钮上。一个
+    公共函数让三段（选区前 / 选区内 / 选区后）和光标、横条用同一个界限。 }
+  function FitCharsFrom(AStartChar, ACount, AMaxWidth: Integer): Integer;
+  var
+    lW: Integer;
+  begin
+    Result := 0;
+    lW := 0;
+    while Result < ACount do
+    begin
+      lW := lW + ADest.TextWidth(UTF8Copy(lControlText, AStartChar + Result, 1));
+      if lW > AMaxWidth then Break;
+      Inc(Result);
+    end;
+  end;
+
 begin
   // Background
   DrawEditBackground(ADest, Point(0, 0), ASize, AState, AStateEx);
@@ -1220,6 +1346,18 @@ begin
     lShowH := False;
   end;
   lContentW := ASize.cx - IfThen(lShowV, lSbW, 0);
+
+  { 文字区宽度：左右内边距、边框（1px）和外部抽屉预留的 RightTextMargin 都
+    不算。RightTextMargin 是 DrawComboBox 在画编辑框之前设的下拉按钮宽度 ——
+    原来这里忽略它，可编辑 ComboBox 的长文本尾巴就画到按钮底下（按钮最后画，
+    直接把字盖住），看着像"文字越界"。 }
+  lTextAreaW := ASize.cx - lTextLeftSpacing
+                - GetMeasures(TCDEDIT_RIGHT_TEXT_SPACING) - 1
+                - AStateEx.RightTextMargin;
+  if lShowV then Dec(lTextAreaW, lSbW);
+  if lTextAreaW < 1 then lTextAreaW := 1;
+  { 发布出去：DrawCaret 用它把光标挡在文字区内。 }
+  AStateEx.TextAreaW := lTextAreaW;
 
   { 最长行像素宽度 + 它最多能"滚掉"多少个字符。
 
@@ -1354,7 +1492,14 @@ begin
 
     if not lHasSel then
     begin
-      lVisibleText := UTF8Copy(lControlText, AStateEx.VisibleTextStart.X, lControlTextLen);
+      { 只画文字区宽度之内能放下的那几个字，不再把整行剩下的都丢给 TextOut
+        让 canvas 裁剪 —— 那是控件矩形，长行会画到右边距、边框或下拉按钮上。 }
+      lDrawCount := lControlTextLen - AStateEx.VisibleTextStart.X + 1;
+      if lDrawCount < 0 then lDrawCount := 0;
+      lFitCount := FitCharsFrom(AStateEx.VisibleTextStart.X, lDrawCount, lTextAreaW);
+      // 别把输入框画成空的：至少留一个字形。
+      if (lFitCount < 1) and (lDrawCount > 0) then lFitCount := 1;
+      lVisibleText := UTF8Copy(lControlText, AStateEx.VisibleTextStart.X, lFitCount);
       CDTextOutSafe(ADest,lTextLeftSpacing, lLineTop, lVisibleText);
     end
     else
@@ -1367,14 +1512,21 @@ begin
       lSelLeftPixelPos := lTextLeftSpacing;
       if lFromCol > lVisCol then
       begin
-        lVisibleText := UTF8Copy(lControlText, lVisCol + 1, lFromCol - lVisCol);
+        lDrawCount := lFromCol - lVisCol;
+        lFitCount := FitCharsFrom(lVisCol + 1, lDrawCount, lTextAreaW);
+        if (lFitCount < 1) and (lDrawCount > 0) then lFitCount := 1;
+        lVisibleText := UTF8Copy(lControlText, lVisCol + 1, lFitCount);
         CDTextOutSafe(ADest,lTextLeftSpacing, lLineTop, lVisibleText);
         lSelLeftPixelPos := lSelLeftPixelPos + ADest.TextWidth(lVisibleText);
       end;
 
-      // The selection background
-      lVisibleText := UTF8Copy(lControlText, lFromCol + 1, lToCol - lFromCol);
+      // The selection background，宽度也裁到文字区剩下的部分
+      lRemainingW := lTextAreaW - (lSelLeftPixelPos - lTextLeftSpacing);
+      if lRemainingW < 0 then lRemainingW := 0;
+      lFitCount := FitCharsFrom(lFromCol + 1, lToCol - lFromCol, lRemainingW);
+      lVisibleText := UTF8Copy(lControlText, lFromCol + 1, lFitCount);
       lTextWidth := ADest.TextWidth(lVisibleText);
+      if lTextWidth > lRemainingW then lTextWidth := lRemainingW;
       ADest.Brush.Color := WIN2000_SELECTION_BACKGROUND;
       ADest.Brush.Style := bsSolid;
       ADest.Rectangle(Bounds(lSelLeftPixelPos, lLineTop, lTextWidth, lLineHeight));
@@ -1383,11 +1535,18 @@ begin
       // The selection text
       ADest.Font.Color := clWhite;
       CDTextOutSafe(ADest,lSelLeftPixelPos, lLineTop, lVisibleText);
+      lSelLeftPixelPos := lSelLeftPixelPos + lTextWidth;
 
       // Text right of the selection
+      ADest.Brush.Color := clWhite;
       ADest.Font.Color := lTextColor;
-      CDTextOutSafe(ADest,lSelLeftPixelPos + lTextWidth, lLineTop,
-        UTF8Copy(lControlText, lToCol + 1, MaxInt));
+      lRemainingW := lTextAreaW - (lSelLeftPixelPos - lTextLeftSpacing);
+      if lRemainingW < 0 then lRemainingW := 0;
+      lDrawCount := lControlTextLen - lToCol;
+      if lDrawCount < 0 then lDrawCount := 0;
+      lFitCount := FitCharsFrom(lToCol + 1, lDrawCount, lRemainingW);
+      lVisibleText := UTF8Copy(lControlText, lToCol + 1, lFitCount);
+      CDTextOutSafe(ADest,lSelLeftPixelPos, lLineTop, lVisibleText);
     end;
   end;
 
@@ -1412,7 +1571,12 @@ begin
       lVisibleText := VisibleText(lVisibleText, AStateEx.PasswordChar);
       lSelLeftPixelPos := ADest.TextWidth(lVisibleText) + lTextLeftSpacing
                           + AStateEx.LeftTextMargin;
+      { 下划线也停到文字区边上：窄框里一大串拼音原来会画过右边距、压到边框或
+        下拉按钮上，和裁剪前的正文一模一样。 }
+      lRemainingW := lTextAreaW - (lSelLeftPixelPos - lTextLeftSpacing);
+      if lRemainingW < 0 then lRemainingW := 0;
       lTextWidth := ADest.TextWidth(AStateEx.PreeditText);
+      if lTextWidth > lRemainingW then lTextWidth := lRemainingW;
       ADest.Pen.Color := lTextColor;
       ADest.Pen.Style := psSolid;
       ADest.Line(lSelLeftPixelPos,
@@ -1711,12 +1875,12 @@ var
 
   { 箭头按按钮矩形居中。原实现写死 DrawArrow 的 +5 偏移、7px 大小，
     在 density>1 的屏幕上箭头贴左上角且偏小。这里用按钮短边算箭头尺寸
-    （DrawArrow 默认 7px 是按 96dpi，故乘 CDUIScale），再取矩形中心。 }
+    （DrawArrow 默认 7px 是按 96dpi，故乘 CDUIScale），再按三角形的
+    真实墨迹盒取中心 —— 三角形不是方框，按方框居中会偏上 / 偏左。 }
   procedure DrawCenteredArrow(AState: TCDControlState);
   begin
-    lArrowSize := CDScale(7);
-    lArrowPos.X := lPos.X + (lSize.cx - lArrowSize) div 2;
-    lArrowPos.Y := lPos.Y + (lSize.cy - lArrowSize) div 2;
+    CDArrowLayout(Rect(lPos.X, lPos.Y, lPos.X + lSize.cx, lPos.Y + lSize.cy),
+      AState, CDScale(7), lArrowPos, lArrowSize);
     { csfSunken 的 +1 偏移由 DrawArrow 内部处理，此处不重复加。 }
     DrawArrow(ADest, lArrowPos, AState, lArrowSize);
   end;
@@ -1937,7 +2101,8 @@ procedure TCDDrawerCommon.DrawStaticText(ADest: TCanvas;
   ASize: TSize; AState: TCDControlState; AStateEx: TCDControlStateEx);
 var
   lColor: TColor;
-  lTextTop: Integer;
+  lTextTop, lAccel, lCharLen, lX1, lX2, lUnderY: Integer;
+  lCap: string;
 begin
   // Background
   lColor := AStateEx.ParentRGBColor;
@@ -1948,6 +2113,11 @@ begin
 
   if AStateEx.Caption = '' then Exit;
 
+  { Popup-menu entries and combobox rows are TStaticText too, so '&' must be
+    honoured here: strip the marker and underline the letter it marks. }
+  lCap := AStateEx.Caption;
+  lAccel := DeleteAmpersands(lCap);
+
   // Now the text
   ADest.Brush.Style := bsClear;
   ADest.Font.Assign(AStateEx.Font);
@@ -1956,10 +2126,25 @@ begin
     stretched to the full row height. Win32 centres static text vertically
     inside its rectangle, and so does this drawer -- pinning the caption to
     y = 0 leaves the glyphs hanging under the top edge of a tall row. }
-  lTextTop := (ASize.cy - ADest.TextHeight(AStateEx.Caption)) div 2;
+  lTextTop := (ASize.cy - ADest.TextHeight(lCap)) div 2;
   if lTextTop < 0 then
     lTextTop := 0;
-  CDTextOutSafe(ADest,0, lTextTop, AStateEx.Caption);
+  CDTextOutSafe(ADest, 0, lTextTop, lCap);
+
+  if (lAccel > 0) and (lAccel <= Length(lCap)) then
+  begin
+    lCharLen := 1;
+    if Byte(lCap[lAccel]) >= $F0 then lCharLen := 4
+    else if Byte(lCap[lAccel]) >= $E0 then lCharLen := 3
+    else if Byte(lCap[lAccel]) >= $C0 then lCharLen := 2;
+    lX1 := ADest.TextWidth(Copy(lCap, 1, lAccel - 1));
+    lX2 := ADest.TextWidth(Copy(lCap, 1, lAccel - 1 + lCharLen));
+    lUnderY := lTextTop + ADest.TextHeight(lCap) - 2;
+    ADest.Pen.Style := psSolid;
+    ADest.Pen.Mode := pmCopy;
+    ADest.Pen.Color := ADest.Font.Color;
+    ADest.Line(lX1, lUnderY, lX2, lUnderY);
+  end;
 end;
 
 procedure TCDDrawerCommon.DrawTrackBar(ADest: TCanvas;
@@ -2019,7 +2204,11 @@ begin
   ADest.Pen.Style := psSolid;
   for i := 0 to StepsCount - 1 do
   begin
-    ADest.Pen.Color := clBlack;
+    { DrawSlider leaves Pen.Style = psClear, so restore it for every tick;
+      otherwise all ticks after the thumb become invisible. Use the live
+      palette text colour: clBlack ticks vanish on the dark scheme. }
+    ADest.Pen.Style := psSolid;
+    ADest.Pen.Color := Palette.WindowText;
     if csfHorizontal in AState then
       ADest.Line(lTickmarkLeft, lTickmarkTop, lTickmarkLeft, lTickmarkTop+3)
     else
@@ -2915,9 +3104,933 @@ begin
 
 end;
 
+{ ===========================================================================
+  TCDDrawerFlat -- modern flat drawer (registered as dsExtra1).
+
+  Design goals: single-pixel borders, no Win2000 double-line 3D bevels,
+  light neutral faces, blue accent, rounded corners where the canvas supports
+  them, and a clear hover/pressed/focus state. Kept in this unit so it can
+  reuse the private text/glyph helpers above.
+  TCDDrawerCommon is left byte-for-byte as the classic drawer, so switching
+  back is a one-line change (DefaultStyle := dsCommon).
+  =========================================================================== }
+
+const
+  { TColor is $00BBGGRR }
+  FLAT_CORNER        = 3;
+
+  { Preset flat palettes. TColor is $00BBGGRR. }
+  CDFlatPresets: array[TCDFlatPaletteKind] of TCDFlatPalette = (
+    { fpkLightBlue }
+    (Accent:$00FF840A; AccentHover:$00FFB266; AccentPress:$00FFC799;
+     Face:$00F5F0EB; FaceAlt:$00F3EBE4; HeaderBg:$00E9E4DF;
+     Border:$00D8DEE5; BorderStrong:$00B0BAC6; Track:$00ECEFF3;
+     Text:$00272C33; TextDisabled:$009AA4B0),
+    { fpkDark }
+    (Accent:$00FFA95A; AccentHover:$00FFBE7F; AccentPress:$00FFD2A8;
+     Face:$002B2623; FaceAlt:$0038312D; HeaderBg:$00423A34;
+     Border:$00544A43; BorderStrong:$007A6D63; Track:$00221E1B;
+     Text:$00EDE9E6; TextDisabled:$00A39990),
+    { fpkWarmGray }
+    (Accent:$008A7A6B; AccentHover:$00A49586; AccentPress:$00BFB2A5;
+     Face:$00F2F5F7; FaceAlt:$00E6EBEF; HeaderBg:$00DFE7ED;
+     Border:$00CAD2D8; BorderStrong:$00A6B0B8; Track:$00E8EDF1;
+     Text:$0032363A; TextDisabled:$00828C94),
+    { fpkForest }
+    (Accent:$005B9E2E; AccentHover:$0073B643; AccentPress:$008ECB6B;
+     Face:$00F7FAF6; FaceAlt:$00EFF4ED; HeaderBg:$00ECF3EA;
+     Border:$00D8E5D4; BorderStrong:$00B2C9AA; Track:$00F0F5EF;
+     Text:$002B3325; TextDisabled:$0098A58F),
+    { fkViolet }
+    (Accent:$00D65C7B; AccentHover:$00E47C98; AccentPress:$00F0A4B9;
+     Face:$00FCF8F9; FaceAlt:$00F7EEF1; HeaderBg:$00F9EEF2;
+     Border:$00EAD9DE; BorderStrong:$00D6B1BD; Track:$00F9F0F3;
+     Text:$00382A2F; TextDisabled:$00A38D95),
+    { fpkAmber }
+    (Accent:$000A73B8; AccentHover:$00208DD1; AccentPress:$004AACE8;
+     Face:$00F6F9FB; FaceAlt:$00E9F0F5; HeaderBg:$00E8F2F8;
+     Border:$00CADAE5; BorderStrong:$009EB7C7; Track:$00EAF1F6;
+     Text:$00262D33; TextDisabled:$0084919B),
+    { fpkCustom: initialised from the LightBlue preset }
+    (Accent:$00FF840A; AccentHover:$00FFB266; AccentPress:$00FFC799;
+     Face:$00F5F0EB; FaceAlt:$00F3EBE4; HeaderBg:$00E9E4DF;
+     Border:$00D8DEE5; BorderStrong:$00B0BAC6; Track:$00ECEFF3;
+     Text:$00272C33; TextDisabled:$009AA4B0)
+  );
+
+var
+  { Runtime-mutable flat colours. All TCDDrawerFlat instances read these;
+    change them only through SetCDFlatPalette / SetCDFlatPaletteCustom. }
+  FLAT_ACCENT        : TColor = $00FF840A;
+  FLAT_ACCENT_HOVER  : TColor = $00FFB266;
+  FLAT_ACCENT_PRESS  : TColor = $00FFC799;
+  FLAT_FACE          : TColor = $00F5F0EB;
+  FLAT_FACE_ALT      : TColor = $00F3EBE4;
+  { 初值必须和 CDFlatPresets[fpkLightBlue] 一致：程序启动时没有调用
+    SetCDFlatPalette 就直接用这些变量，两者不一致会出现"表头/标题栏底色
+    和预设对不上"的怪现象（改了预设表、启动画面却是旧色）。 }
+  FLAT_HEADER_BG     : TColor = $00E9E4DF;
+  FLAT_BORDER        : TColor = $00D8DEE5;
+  FLAT_BORDER_STRONG : TColor = $00B0BAC6;
+  FLAT_TRACK         : TColor = $00ECEFF3;
+  FLAT_TEXT          : TColor = $00272C33;
+  FLAT_TEXT_DISABLED : TColor = $009AA4B0;
+  CDFlatPaletteKind  : TCDFlatPaletteKind = fpkLightBlue;
+
+type
+  TCDDrawerFlat = class(TCDDrawerCommon)
+  public
+    procedure LoadFallbackPaletteColors; override;
+    procedure DrawFocusRect(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize); override;
+    procedure DrawRaisedFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize); override;
+    procedure DrawSunkenFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize); override;
+    procedure DrawShallowSunkenFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize); override;
+    procedure DrawFrame3D(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+      const FrameWidth: Integer; const Style: TBevelCut); override;
+    procedure DrawButton(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDButtonStateEx); override;
+    procedure DrawButtonWithArrow(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState); override;
+    procedure DrawEditBackground(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDEditStateEx); override;
+    procedure DrawEditFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDEditStateEx); override;
+    procedure DrawCheckBoxSquare(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDControlStateEx); override;
+    procedure DrawTickmark(ADest: TFPCustomCanvas; ADestPos: TPoint; AState: TCDControlState); override;
+    procedure DrawRadioButtonCircle(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDControlStateEx); override;
+    procedure DrawComboBox(ADest: TCanvas; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDEditStateEx); override;
+    procedure DrawScrollBar(ADest: TCanvas; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDPositionedCStateEx); override;
+    procedure DrawProgressBar(ADest: TCanvas; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDProgressBarStateEx); override;
+    procedure DrawGroupBox(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDControlStateEx); override;
+    procedure DrawTab(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState; AStateEx: TCDCTabControlStateEx); override;
+    procedure DrawSlider(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+      AState: TCDControlState); override;
+    procedure DrawArrow(ADest: TCanvas; ADestPos: TPoint;
+      ADirection: TCDControlState; ASize: Integer = 7); override;
+  end;
+
+procedure TCDDrawerFlat.LoadFallbackPaletteColors;
+begin
+  inherited LoadFallbackPaletteColors;
+  Palette.BtnFace      := FLAT_HEADER_BG; { fixed row/column tint }
+  Palette.Window       := FLAT_FACE;
+  Palette.WindowText   := FLAT_TEXT;
+  Palette.BtnText      := FLAT_TEXT;
+  Palette.CaptionText  := FLAT_TEXT;
+  Palette.MenuText     := FLAT_TEXT;
+  Palette.Highlight    := FLAT_ACCENT;
+  Palette.HotLight     := FLAT_ACCENT;
+  Palette.MenuHighlight:= FLAT_ACCENT;
+  Palette.HighlightText:= FLAT_FACE;
+  Palette.ActiveBorder := FLAT_ACCENT;
+  Palette.InactiveBorder:= FLAT_BORDER;
+  Palette.WindowFrame  := FLAT_BORDER;
+  Palette.BtnShadow    := FLAT_BORDER;
+  Palette.BtnHighlight := FLAT_FACE;
+  Palette.color3DDkShadow := FLAT_BORDER;
+  Palette.color3DLight    := FLAT_FACE;
+  Palette.ScrollBar    := FLAT_TRACK;
+  Palette.AppWorkspace := FLAT_FACE_ALT;
+  Palette.Form         := FLAT_FACE;
+  { Extended mappings so dark/high-contrast presets stay coherent in menus,
+    captions and disabled text, which TCDDrawerCommon paints itself. }
+  Palette.Menu                  := FLAT_FACE;
+  Palette.MenuBar               := FLAT_FACE_ALT;
+  Palette.Background            := FLAT_FACE_ALT;
+  Palette.ActiveCaption         := FLAT_HEADER_BG;
+  Palette.InactiveCaption       := FLAT_FACE_ALT;
+  Palette.GradientActiveCaption := FLAT_HEADER_BG;
+  Palette.GradientInactiveCaption := FLAT_FACE_ALT;
+  Palette.GrayText              := FLAT_TEXT_DISABLED;
+  Palette.InactiveCaptionText   := FLAT_TEXT_DISABLED;
+  Palette.InfoBk                := FLAT_FACE;
+  { The hint window paints its caption with clInfoText. Leaving the
+    classic dark grey here made tooltips unreadable on dark palettes. }
+  Palette.InfoText              := FLAT_TEXT;
+end;
+
+procedure TCDDrawerFlat.DrawFocusRect(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize);
+begin
+  { Single accent outline instead of the classic white+black dotted double box }
+  ADest.Pen.FPColor := TColorToFPColor(FLAT_ACCENT);
+  ADest.Pen.Style := psSolid;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+end;
+
+procedure TCDDrawerFlat.DrawRaisedFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize);
+begin
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+end;
+
+procedure TCDDrawerFlat.DrawSunkenFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize);
+begin
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+end;
+
+procedure TCDDrawerFlat.DrawShallowSunkenFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize);
+begin
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+end;
+
+procedure TCDDrawerFlat.DrawFrame3D(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+  const FrameWidth: Integer; const Style: TBevelCut);
+begin
+  if Style = bvSpace then Exit;
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.FPColor := TColorToFPColor(FLAT_BORDER);
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+end;
+
+procedure TCDDrawerFlat.DrawButton(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDButtonStateEx);
+var
+  Str: string;
+  lGlyphLeftSpacing, lGlyphExtra: Integer;
+  lTextOutPos: TPoint;
+  lGlyphCaptionHeight, lGlyphW, lGlyphH: Integer;
+  AccelPos, AccelXLeft, AccelXRight, AccelYTop: Integer;
+  lFace, lBorder: TColor;
+begin
+  lGlyphLeftSpacing := 0;
+  lGlyphExtra := 0;
+
+  { Flat face + single border, state-driven colour only -- no 3D bevel }
+  if not (csfEnabled in AState) then
+  begin
+    lFace := FLAT_FACE_ALT;
+    lBorder := FLAT_BORDER;
+  end
+  else if csfSunken in AState then
+  begin
+    lFace := FLAT_ACCENT_PRESS;
+    lBorder := FLAT_ACCENT;
+  end
+  else if csfMouseOver in AState then
+  begin
+    lFace := FLAT_ACCENT_HOVER;
+    lBorder := FLAT_ACCENT;
+  end
+  else
+  begin
+    lFace := FLAT_FACE;
+    lBorder := FLAT_BORDER;
+  end;
+
+  { Pure flat: fill the face, then draw ONE uniform 1px border with lines.
+    Avoid Rectangle() here -- on the custom-drawn FPCanvas its right/bottom
+    edges land one pixel outside the control and left a dark strip on the
+    right edge. FillRect + explicit lines keep every pixel inside. }
+  ADest.Brush.Style := bsSolid;
+  ADest.Brush.FPColor := TColorToFPColor(lFace);
+  ADest.FillRect(0, 0, ASize.cx, ASize.cy);
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.FPColor := TColorToFPColor(lBorder);
+  ADest.Line(0, 0, ASize.cx - 1, 0);
+  ADest.Line(0, 0, 0, ASize.cy - 1);
+  ADest.Line(0, ASize.cy - 1, ASize.cx - 1, ASize.cy - 1);
+  ADest.Line(ASize.cx - 1, 0, ASize.cx - 1, ASize.cy - 1);
+
+  { Inner hover ring: flat buttons have no bevel, so the fill/border shift
+    alone is subtle. Keyboard focus intentionally draws nothing here. }
+  if (ASize.cx > 6) and (ASize.cy > 6) then
+    if (csfMouseOver in AState) and (csfEnabled in AState)
+      and not (csfSunken in AState) then
+    begin
+      ADest.Pen.Style := psSolid;
+      ADest.Pen.FPColor := TColorToFPColor(FLAT_ACCENT);
+      ADest.Line(2, 2, ASize.cx - 3, 2);
+      ADest.Line(2, 2, 2, ASize.cy - 3);
+      ADest.Line(2, ASize.cy - 3, ASize.cx - 3, ASize.cy - 3);
+      ADest.Line(ASize.cx - 3, 2, ASize.cx - 3, ASize.cy - 3);
+    end;
+
+  if ADest is TCanvas then
+  begin
+    ADest.Font.Assign(AStateEx.Font);
+    { The control font colour is resolved from clBtnText at creation time and
+      stays dark even after a dark palette is applied. Force the caption onto
+      the live flat palette so text remains legible on every scheme. }
+    if csfEnabled in AState then
+      TCanvas(ADest).Font.Color := FLAT_TEXT
+    else
+      TCanvas(ADest).Font.Color := FLAT_TEXT_DISABLED;
+    Str := AStateEx.Caption;
+    AccelPos := DeleteAmpersands(Str);
+    if AStateEx.Glyph.Empty then
+    begin
+      lGlyphW := 0;
+      lGlyphH := 0;
+    end
+    else
+    begin
+      lGlyphW := AStateEx.Glyph.Width;
+      lGlyphH := AStateEx.Glyph.Height;
+      if (lGlyphH > 0) and (lGlyphH > ASize.cy - 4) then
+      begin
+        lGlyphW := Max(1, (lGlyphW * (ASize.cy - 4)) div lGlyphH);
+        lGlyphH := ASize.cy - 4;
+      end;
+    end;
+    lGlyphCaptionHeight := Max(TCanvas(ADest).TextHeight(Str), lGlyphH);
+    lTextOutPos.X := (ASize.cx - TCanvas(ADest).TextWidth(Str) - lGlyphW) div 2;
+    lTextOutPos.Y := (ASize.cy - lGlyphCaptionHeight) div 2;
+    lTextOutPos.X := Max(lTextOutPos.X, 5);
+    lTextOutPos.Y := Max(lTextOutPos.Y, 5);
+
+    if not AStateEx.Glyph.Empty then
+    begin
+      if csfSunken in AState then lGlyphExtra := 1;
+      DrawGlyphTransparent(TCanvas(ADest),
+        Rect(lTextOutPos.X + lGlyphExtra, lTextOutPos.Y + lGlyphExtra,
+             lTextOutPos.X + lGlyphExtra + lGlyphW,
+             lTextOutPos.Y + lGlyphExtra + lGlyphH), AStateEx.Glyph);
+      lGlyphLeftSpacing := lGlyphW + 5;
+    end;
+
+    lTextOutPos.X := lTextOutPos.X + lGlyphLeftSpacing;
+    lTextOutPos.Y := (ASize.cy - TCanvas(ADest).TextHeight(Str)) div 2;
+    ADest.Brush.Style := bsClear;
+    ADest.Pen.Style := psSolid;
+    if csfEnabled in AState then
+    begin
+      if csfSunken in AState then
+      begin
+        Inc(lTextOutPos.X);
+        Inc(lTextOutPos.Y);
+      end;
+      CDTextOutSafe(ADest, lTextOutPos.X, lTextOutPos.Y, Str)
+    end
+    else
+    begin
+      TCanvas(ADest).Font.Color := FLAT_FACE;
+      Inc(lTextOutPos.X);
+      Inc(lTextOutPos.Y);
+      TCanvas(ADest).TextOut(lTextOutPos.X, lTextOutPos.Y, Str);
+      TCanvas(ADest).Font.Color := FLAT_TEXT_DISABLED;
+      Dec(lTextOutPos.X);
+      Dec(lTextOutPos.Y);
+      CDTextOutSafe(ADest, lTextOutPos.X, lTextOutPos.Y, Str);
+    end;
+    if AccelPos > 0 then
+    begin
+      AccelXLeft  := lTextOutPos.X + TCanvas(ADest).TextWidth(Copy(Str, 1, AccelPos - 1));
+      AccelXRight := lTextOutPos.X + TCanvas(ADest).TextWidth(Copy(Str, 1, AccelPos));
+      AccelYTop   := lTextOutPos.Y + TCanvas(ADest).TextHeight(Str) - 3;
+      ADest.Pen.Style := psSolid;
+      if csfEnabled in AState then
+        ADest.Pen.FPColor := TColorToFPColor(TCanvas(ADest).Font.Color)
+      else
+        ADest.Pen.FPColor := TColorToFPColor(FLAT_TEXT_DISABLED);
+      ADest.Line(AccelXLeft, AccelYTop, AccelXRight, AccelYTop);
+    end;
+  end;
+end;
+
+procedure TCDDrawerFlat.DrawButtonWithArrow(ADest: TCanvas; ADestPos: TPoint;
+  ASize: TSize; AState: TCDControlState);
+var
+  lFace: TColor;
+begin
+  if not (csfEnabled in AState) then lFace := FLAT_FACE_ALT
+  else if (csfSunken in AState) or (csfMouseOver in AState) then lFace := FLAT_ACCENT_PRESS
+  else lFace := FLAT_FACE;
+  ADest.Brush.Color := lFace;
+  ADest.Brush.Style := bsSolid;
+  ADest.FillRect(Bounds(ADestPos.X, ADestPos.Y, ASize.CX, ASize.CY));
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(ADestPos.X, ADestPos.Y, ADestPos.X + ASize.CX - 1, ADestPos.Y + ASize.CY - 1);
+  DrawArrow(ADest, Point(ADestPos.X + ASize.CY div 4, ADestPos.Y + ASize.CY * 3 div 8), AState, ASize.CY div 2);
+end;
+
+procedure TCDDrawerFlat.DrawEditBackground(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDEditStateEx);
+begin
+  ADest.Brush.Color := FLAT_FACE;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(0, 0, ASize.cx, ASize.cy);
+end;
+
+procedure TCDDrawerFlat.DrawEditFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDEditStateEx);
+begin
+  ADest.Pen.Style := psSolid;
+  if (csfHasFocus in AState) and (csfEnabled in AState) then
+    ADest.Pen.Color := FLAT_ACCENT
+  else
+    ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(0, 0, ASize.cx - 1, ASize.cy - 1);
+end;
+
+procedure TCDDrawerFlat.DrawCheckBoxSquare(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDControlStateEx);
+var
+  lHalf, lSquareHalf, lSquareHeight: Integer;
+  lFace, lBorder: TColor;
+begin
+  lHalf := ASize.cy div 2;
+  lSquareHalf := GetMeasures(TCDCHECKBOX_SQUARE_HALF_HEIGHT);
+  lSquareHeight := GetMeasures(TCDCHECKBOX_SQUARE_HEIGHT);
+
+  if (csfOn in AState) or (csfPartiallyOn in AState) then
+  begin
+    lFace := FLAT_ACCENT;
+    lBorder := FLAT_ACCENT;
+  end
+  else
+  begin
+    lFace := FLAT_FACE;
+    lBorder := FLAT_BORDER;
+  end;
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := lBorder;
+  ADest.Brush.Style := bsSolid;
+  ADest.Brush.Color := lFace;
+  ADest.Rectangle(Bounds(1, lHalf - lSquareHalf, lSquareHeight, lSquareHeight));
+end;
+
+procedure TCDDrawerFlat.DrawTickmark(ADest: TFPCustomCanvas; ADestPos: TPoint; AState: TCDControlState);
+var
+  i, lSpacing5, lFirstLinesEnd, lSecondLinesEnd: Integer;
+begin
+  { White tick on the accent-filled checkbox, dark tick otherwise }
+  if csfPartiallyOn in AState then
+    ADest.Pen.FPColor := TColorToFPColor(FLAT_FACE)
+  else
+    ADest.Pen.FPColor := TColorToFPColor(FLAT_FACE);
+  ADest.Pen.Style := psSolid;
+
+  if Screen.PixelsPerInch <= 125 then
+  begin
+    for i := 0 to 3 do
+      ADest.Line(ADestPos.X+1+i, ADestPos.Y+2+i, ADestPos.X+1+i, ADestPos.Y+5+i);
+    for i := 4 to 8 do
+      ADest.Line(ADestPos.X+1+i, ADestPos.Y+2+6-i, ADestPos.X+1+i, ADestPos.Y+5+6-i);
+    Exit;
+  end;
+
+  lSpacing5 := DPIAdjustment(5);
+  lFirstLinesEnd := DPIAdjustment(4)-1;
+  lSecondLinesEnd := DPIAdjustment(9)-1;
+  for i := 0 to lFirstLinesEnd do
+    ADest.Line(ADestPos.X+2+i, ADestPos.Y+2+i, ADestPos.X+2+i, ADestPos.Y+lSpacing5+i);
+  for i := lFirstLinesEnd+1 to lSecondLinesEnd do
+    ADest.Line(ADestPos.X+2+i, ADestPos.Y+2+lFirstLinesEnd*2-i,
+      ADestPos.X+2+i, ADestPos.Y+2+lFirstLinesEnd*2+lSpacing5-i);
+end;
+
+procedure TCDDrawerFlat.DrawRadioButtonCircle(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDControlStateEx);
+var
+  lCircleThird, lCircleHeight: Integer;
+begin
+  lCircleHeight := GetMeasures(TCDRADIOBUTTON_CIRCLE_HEIGHT);
+  lCircleThird := lCircleHeight div 3;
+
+  ADest.Pen.Style := psSolid;
+  if csfOn in AState then ADest.Pen.Color := FLAT_ACCENT
+  else ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Ellipse(ADestPos.X+1, ADestPos.Y, ADestPos.X+lCircleHeight-1, ADestPos.Y+lCircleHeight-2);
+
+  if csfOn in AState then
+  begin
+    ADest.Pen.Style := psClear;
+    ADest.Brush.Style := bsSolid;
+    ADest.Brush.Color := FLAT_ACCENT;
+    ADest.Ellipse(ADestPos.X+lCircleThird, ADestPos.Y+lCircleThird-1,
+      ADestPos.X+lCircleHeight-lCircleThird, ADestPos.Y+lCircleHeight-lCircleThird-1);
+  end;
+end;
+
+procedure TCDDrawerFlat.DrawComboBox(ADest: TCanvas; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDEditStateEx);
+begin
+  AStateEx.RightTextMargin := ASize.CY;
+  DrawEdit(ADest, ASize, AState, AStateEx);
+  DrawButtonWithArrow(ADest, Point(ASize.CX - ASize.CY, 0), Size(ASize.CY, ASize.CY),
+    AStateEx.ExtraButtonState);
+end;
+
+procedure TCDDrawerFlat.DrawScrollBar(ADest: TCanvas; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDPositionedCStateEx);
+var
+  lThumb: TRect;
+  lArrowState: TCDControlState;
+  lArrowPos: TPoint;
+  lArrowSize: Integer;
+  lBtnW, lTrough, lThumbLen: Integer;
+
+  { 画一个箭头按钮。ARect 是绝对坐标的按钮矩形；箭头由 CDArrowLayout 按
+    三角形墨迹盒居中并钳在按钮内 —— 老代码按"方框"居中，三角形就整体偏上
+    （上/下箭头）或偏左（左/右箭头），而且滚动条比 CDScale(17) 窄时右/下边
+    会露到控件外面。 }
+  procedure DrawArrowButton(const ARect: TRect; ADirection: TCDControlState;
+    APressed: Boolean);
+  begin
+    ADest.Brush.Color := FLAT_FACE;
+    ADest.Brush.Style := bsSolid;
+    ADest.Pen.Style := psSolid;
+    ADest.Pen.Color := FLAT_BORDER;
+    ADest.Rectangle(ARect);
+    if APressed then lArrowState := [csfSunken] else lArrowState := [];
+    CDArrowLayout(ARect, ADirection + lArrowState, CDScale(7),
+      lArrowPos, lArrowSize);
+    DrawArrow(ADest, lArrowPos, ADirection + lArrowState, lArrowSize);
+  end;
+
+begin
+  ADest.Brush.Color := FLAT_TRACK;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(0, 0, ASize.cx, ASize.cy);
+
+  lBtnW := GetMeasures(TCDSCROLLBAR_BUTTON_WIDTH);
+
+  if csfHorizontal in AState then
+  begin
+    DrawArrowButton(Rect(0, 0, Min(lBtnW, ASize.CX), ASize.CY),
+      [csfLeftArrow], csfLeftArrow in AState);
+    DrawArrowButton(Rect(Max(0, ASize.CX - lBtnW), 0, ASize.CX, ASize.CY),
+      [csfRightArrow], csfRightArrow in AState);
+  end
+  else
+  begin
+    DrawArrowButton(Rect(0, 0, ASize.CX, Min(lBtnW, ASize.CY)),
+      [csfUpArrow], csfLeftArrow in AState);
+    DrawArrowButton(Rect(0, Max(0, ASize.CY - lBtnW), ASize.CX, ASize.CY),
+      [csfDownArrow], csfRightArrow in AState);
+  end;
+
+  { Thumb: 一段 accent 色的实心块。长度和位置都要按滑槽钳位 —— FloatPageSize
+    可以 > 1（DBGrid 列总宽略小于客户区），不钳位时滑块会比滑槽还长，从按钮
+    后面一直画到另一端，把箭头整个盖掉。 }
+  if csfHorizontal in AState then
+  begin
+    lTrough := ASize.CX - lBtnW * 2;
+    if lTrough < 0 then lTrough := 0;
+    if AStateEx.FloatPageSize > 0 then
+      lThumbLen := Round(AStateEx.FloatPageSize * lTrough)
+    else
+      lThumbLen := lBtnW;
+    if lThumbLen < CDScale(3) then lThumbLen := CDScale(3);
+    if lThumbLen > lTrough then lThumbLen := lTrough;
+    lThumb.Left := lBtnW + Round(AStateEx.FloatPos * (lTrough - lThumbLen)) + 2;
+    lThumb.Top := 3;
+    lThumb.Right := lBtnW + Round(AStateEx.FloatPos * (lTrough - lThumbLen))
+      + lThumbLen - 2;
+    lThumb.Bottom := ASize.CY - 3;
+  end
+  else
+  begin
+    lTrough := ASize.CY - lBtnW * 2;
+    if lTrough < 0 then lTrough := 0;
+    if AStateEx.FloatPageSize > 0 then
+      lThumbLen := Round(AStateEx.FloatPageSize * lTrough)
+    else
+      lThumbLen := lBtnW;
+    if lThumbLen < CDScale(3) then lThumbLen := CDScale(3);
+    if lThumbLen > lTrough then lThumbLen := lTrough;
+    lThumb.Top := lBtnW + Round(AStateEx.FloatPos * (lTrough - lThumbLen)) + 2;
+    lThumb.Left := 3;
+    lThumb.Bottom := lBtnW + Round(AStateEx.FloatPos * (lTrough - lThumbLen))
+      + lThumbLen - 2;
+    lThumb.Right := ASize.CX - 3;
+  end;
+  if (lThumb.Right <= lThumb.Left) or (lThumb.Bottom <= lThumb.Top) then Exit;
+  ADest.Brush.Color := FLAT_BORDER_STRONG;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(lThumb);
+end;
+
+procedure TCDDrawerFlat.DrawProgressBar(ADest: TCanvas; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDProgressBarStateEx);
+var
+  lProgPos, lProgMult: TPoint;
+  lProgSize: TSize;
+  lProgWidth: Integer;
+begin
+  ADest.Brush.Color := FLAT_TRACK;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(0, 0, ASize.cx, ASize.cy);
+
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(0, 0, ASize.cx - 1, ASize.cy - 1);
+
+  lProgSize := Size(ASize.cx-4, ASize.cy-4);
+  if csfHorizontal in AState then
+  begin
+    lProgPos := Point(2, 2);
+    lProgMult := Point(1, 0);
+    lProgWidth := lProgSize.cx;
+  end
+  else if csfVertical in AState then
+  begin
+    lProgPos := Point(2, ASize.cy-2);
+    lProgMult := Point(0, -1);
+    lProgWidth := lProgSize.cy;
+  end
+  else if csfRightToLeft in AState then
+  begin
+    lProgPos := Point(ASize.cx-2, 2);
+    lProgMult := Point(-1, 0);
+    lProgWidth := lProgSize.cx;
+  end
+  else
+  begin
+    lProgPos := Point(2, 2);
+    lProgMult := Point(0, 1);
+    lProgWidth := lProgSize.cy;
+  end;
+  lProgWidth := Round(lProgWidth * AStateEx.PercentPosition);
+
+  ADest.Pen.Color := FLAT_ACCENT;
+  ADest.Brush.Color := FLAT_ACCENT;
+  ADest.Brush.Style := bsSolid;
+  ADest.Rectangle(
+    lProgPos.X,
+    lProgPos.Y,
+    lProgPos.X+lProgWidth*lProgMult.X+lProgSize.cx*Abs(lProgMult.Y),
+    lProgPos.Y+lProgWidth*lProgMult.Y+lProgSize.cy*Abs(lProgMult.X));
+end;
+
+procedure TCDDrawerFlat.DrawGroupBox(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDControlStateEx);
+var
+  FCaptionMiddle: Integer = 0;
+  lTextSize: TSize;
+  lCaption: String;
+begin
+  if Assigned(CDWLCaptionMiddleProc) then
+    FCaptionMiddle := CDWLCaptionMiddleProc(Abs(AStateEx.Font.Height));
+  if (FCaptionMiddle = 0) and (ADest is TCanvas) then
+    FCaptionMiddle := (ADest as TCanvas).TextHeight(cddTestStr) div 2;
+  if FCaptionMiddle = 0 then FCaptionMiddle := AStateEx.Font.Size div 2;
+  if FCaptionMiddle = 0 then FCaptionMiddle := 5;
+
+  ADest.Brush.FPColor := AStateEx.FPParentRGBColor;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(0, 0, ASize.cx, ASize.cy);
+
+  { Single neutral border with caption gap }
+  ADest.Pen.FPColor := TColorToFPColor(FLAT_BORDER);
+  ADest.Pen.Style := psSolid;
+  ADest.Brush.Style := bsClear;
+  ADest.Rectangle(0, FCaptionMiddle, ASize.cx - 1, ASize.cy - 1);
+  ADest.Pen.Style := psClear;
+  ADest.Brush.FPColor := AStateEx.FPParentRGBColor;
+  ADest.Brush.Style := bsSolid;
+  ADest.Rectangle(Bounds(FCaptionMiddle, FCaptionMiddle, 0, 0));
+
+  lCaption := AStateEx.Caption;
+  if ADest is TCanvas then lTextSize := (ADest as TCanvas).TextExtent(lCaption)
+  else lTextSize := Size(50, AStateEx.Font.Size);
+
+  { Clear out the border where the caption sits }
+  ADest.Brush.FPColor := AStateEx.FPParentRGBColor;
+  ADest.Brush.Style := bsSolid;
+  ADest.Pen.Style := psClear;
+  ADest.Rectangle(Bounds(FCaptionMiddle, 0, lTextSize.cx + 6, FCaptionMiddle + 1));
+
+  ADest.Brush.Style := bsClear;
+  if ADest is TCanvas then
+  begin
+    { The caption colour must follow the live flat palette, not the
+      control font colour frozen at creation time. }
+    TCanvas(ADest).Font.Assign(AStateEx.Font);
+    TCanvas(ADest).Font.Color := AStateEx.Font.Color;
+    CDTextOutSafe(ADest, FCaptionMiddle+3, 0, lCaption);
+  end;
+end;
+
+procedure TCDDrawerFlat.DrawTab(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState; AStateEx: TCDCTabControlStateEx);
+var
+  IsSelected, IsAddButton: Boolean;
+  lTabHeight, lTabWidth, lTabTopPos, lTabBottom: Integer;
+  lCaption: String;
+  lCloseButtonPos: TPoint;
+begin
+  IsSelected := AStateEx.TabIndex = AStateEx.CurTabIndex;
+  IsAddButton := AStateEx.CurTabIndex = AStateEx.Tabs.Count;
+
+  lTabTopPos := AStateEx.CurStartTopPos + 2;
+  lTabHeight := GetMeasuresEx(ADest, TCDCTABCONTROL_TAB_HEIGHT, AState, AStateEx) - 2;
+  lTabWidth := GetMeasuresEx(ADest, TCDCTABCONTROL_TAB_WIDTH, AState, AStateEx);
+  lTabBottom := lTabTopPos + lTabHeight;
+
+  { Flat tab surface }
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_BORDER;
+  if IsSelected then ADest.Brush.Color := FLAT_FACE
+  else if csfMouseOver in AState then ADest.Brush.Color := FLAT_FACE_ALT
+  else ADest.Brush.Color := FLAT_FACE_ALT;
+  ADest.Brush.Style := bsSolid;
+  ADest.Rectangle(AStateEx.CurStartLeftPos, lTabTopPos,
+    AStateEx.CurStartLeftPos + lTabWidth - 1, lTabBottom);
+
+  { Selected tab: accent underline }
+  if IsSelected then
+  begin
+    ADest.Pen.Style := psClear;
+    ADest.Brush.Color := FLAT_ACCENT;
+    ADest.Brush.Style := bsSolid;
+    ADest.Rectangle(AStateEx.CurStartLeftPos, lTabBottom - 2,
+      AStateEx.CurStartLeftPos + lTabWidth - 1, lTabBottom);
+  end;
+
+  if IsAddButton then lCaption := '+'
+  else lCaption := AStateEx.Tabs.Strings[AStateEx.CurTabIndex];
+  ADest.Brush.Style := bsClear;
+  ADest.Font.Assign(AStateEx.Font);
+  if IsSelected then ADest.Font.Color := FLAT_ACCENT
+  else ADest.Font.Color := FLAT_TEXT;
+  CDTextOutSafe(ADest, AStateEx.CurStartLeftPos+5, lTabTopPos+4, lCaption);
+
+  if (not IsAddButton) and (nboShowCloseButtons in AStateEx.Options) then
+  begin
+    lCloseButtonPos.X := GetMeasuresEx(ADest, TCDCTABCONTROL_CLOSE_BUTTON_POS_X, AState, AStateEx);
+    lCloseButtonPos.Y := GetMeasuresEx(ADest, TCDCTABCONTROL_CLOSE_BUTTON_POS_Y, AState, AStateEx);
+    DrawSmallCloseButton(ADest, lCloseButtonPos);
+  end;
+end;
+
+procedure TCDDrawerFlat.DrawSlider(ADest: TCanvas; ADestPos: TPoint; ASize: TSize;
+  AState: TCDControlState);
+var
+  lThick, lCenter, lTop, lBottom, lTriH, lTriHalf, lCross: Integer;
+  lPoints: array[0..2] of TPoint;
+begin
+  { Flat equivalent of the classic trackbar thumb: a bold accent stem that
+    runs across the track plus a filled triangle pointing at the ticks.
+    Horizontal bar -> vertical line + downward triangle (the shape used by
+    the reference design); vertical bar -> rotated 90 degrees.
+    Dimensions are derived from the ASize passed by DrawTrackBar (11 x 22)
+    so the thumb fills the track width like the reference image, instead of
+    the previous 2px stem / 6px triangle which read as too small. }
+  lCross := Max(7, Min(ASize.cx, ASize.cy));
+  lThick := Max(6, lCross - 1);
+  lTriH := Max(8, lCross - 1);
+  lTriHalf := lThick div 2;
+  ADest.Pen.Style := psClear;
+  ADest.Brush.Style := bsSolid;
+  ADest.Brush.Color := FLAT_ACCENT;
+
+  if csfHorizontal in AState then
+  begin
+    lCenter := ADestPos.X + ASize.cx div 2;
+    lTop := ADestPos.Y;
+    lBottom := ADestPos.Y + ASize.cy;
+    ADest.Rectangle(Bounds(lCenter - lThick div 2, lTop,
+      lThick, Max(1, lBottom - lTop - lTriH)));
+    lTriHalf := Min(lTriHalf, Max(2, lThick div 2));
+    lPoints[0] := Point(lCenter - lTriHalf, lBottom - lTriH);
+    lPoints[1] := Point(lCenter + lTriHalf, lBottom - lTriH);
+    lPoints[2] := Point(lCenter, lBottom);
+  end
+  else
+  begin
+    lCenter := ADestPos.Y + ASize.cy div 2;
+    lTop := ADestPos.X;
+    lBottom := ADestPos.X + ASize.cx;
+    ADest.Rectangle(Bounds(lTop, lCenter - lThick div 2,
+      Max(1, lBottom - lTop - lTriH), lThick));
+    lTriHalf := Min(lTriHalf, Max(2, lThick div 2));
+    lPoints[0] := Point(lBottom - lTriH, lCenter - lTriHalf);
+    lPoints[1] := Point(lBottom - lTriH, lCenter + lTriHalf);
+    lPoints[2] := Point(lBottom, lCenter);
+  end;
+  ADest.Polygon(lPoints);
+end;
+
+procedure TCDDrawerFlat.DrawArrow(ADest: TCanvas; ADestPos: TPoint;
+  ADirection: TCDControlState; ASize: Integer = 7);
+var
+  lPoints: array[0..2] of TPoint;
+  lPos: TPoint;
+  lSize, lSizeHalf: Integer;
+begin
+  { Same geometry as the common drawer, but a soft dark ink instead of pure
+    black -- keeps scrollbar/combobox arrows consistent with the flat look. }
+  lPos := ADestPos;
+  lSize := ASize - 1;
+  lSizeHalf := ASize div 2;
+  if csfSunken in ADirection then lPos := Point(lPos.X+1, lPos.Y+1);
+  if csfLeftArrow in ADirection then
+  begin
+    lPoints[0] := Point(lPos.X,           lPos.Y+lSizeHalf);
+    lPoints[1] := Point(lPos.X+lSizeHalf, lPos.Y+lSize);
+    lPoints[2] := Point(lPos.X+lSizeHalf, lPos.Y);
+  end
+  else if csfRightArrow in ADirection then
+  begin
+    lPoints[0] := Point(lPos.X+1,           lPos.Y);
+    lPoints[1] := Point(lPos.X+1,           lPos.Y+lSize);
+    lPoints[2] := Point(lPos.X+1+lSizeHalf, lPos.Y+lSizeHalf);
+  end
+  else if csfUpArrow in ADirection then
+  begin
+    lPoints[0] := Point(lPos.X+lSizeHalf, lPos.Y);
+    lPoints[1] := Point(lPos.X,           lPos.Y+lSizeHalf);
+    lPoints[2] := Point(lPos.X+lSize,     lPos.Y+lSizeHalf);
+  end
+  else
+  begin
+    lPoints[0] := Point(lPos.X,           lPos.Y+1);
+    lPoints[1] := Point(lPos.X+lSize,     lPos.Y+1);
+    lPoints[2] := Point(lPos.X+lSizeHalf, lPos.Y+1+lSizeHalf);
+  end;
+  ADest.Brush.Style := bsSolid;
+  ADest.Brush.Color := FLAT_TEXT;
+  ADest.Pen.Style := psSolid;
+  ADest.Pen.Color := FLAT_TEXT;
+  ADest.Polygon(lPoints);
+end;
+
 { TCDListViewDrawerCommon }
+
+{ ---------- Runtime style / palette switching ---------- }
+
+{ A runtime palette change must re-create every cached control image: the
+  framebuffer backends re-run LCL paint only for a TCDWinControl whose
+  InvalidateCount is non-zero. Invalidating the form alone leaves every child
+  blitting its old bitmap with the previous palette. }
+procedure CDInvalidateWinControlTree(AControl: TWinControl);
+var
+  i: Integer;
+begin
+  if AControl = nil then Exit;
+  AControl.Invalidate;
+  for i := 0 to AControl.ControlCount - 1 do
+    if AControl.Controls[i] is TWinControl then
+      CDInvalidateWinControlTree(TWinControl(AControl.Controls[i]));
+end;
+
+procedure CDInvalidateAllWindows;
+var
+  i: Integer;
+begin
+  for i := 0 to Screen.CustomFormCount - 1 do
+    CDInvalidateWinControlTree(Screen.CustomForms[i]);
+  { The widgetset tree is a different tree from the LCL tree; the backend
+    needs its own invalidation pass for nested controls. }
+  if Assigned(CDForceRepaintProc) then CDForceRepaintProc();
+end;
+
+procedure CDRefreshAllDrawers;
+var
+  i: Integer;
+  lDrawer: TCDDrawer;
+begin
+  for i := Ord(Low(TCDDrawStyle)) to Ord(High(TCDDrawStyle)) do
+  begin
+    lDrawer := GetDrawer(TCDDrawStyle(i));
+    if lDrawer <> nil then
+    begin
+      lDrawer.LoadPalette;
+      lDrawer.FallbackPalette.Assign(lDrawer.Palette);
+    end;
+  end;
+  CDInvalidateAllWindows;
+end;
+
+function CDFlatPaletteOf(AKind: TCDFlatPaletteKind): TCDFlatPalette;
+begin
+  Result := CDFlatPresets[AKind];
+end;
+
+procedure CDApplyFlatPalette(const APalette: TCDFlatPalette);
+begin
+  FLAT_ACCENT        := APalette.Accent;
+  FLAT_ACCENT_HOVER  := APalette.AccentHover;
+  FLAT_ACCENT_PRESS  := APalette.AccentPress;
+  FLAT_FACE          := APalette.Face;
+  FLAT_FACE_ALT      := APalette.FaceAlt;
+  FLAT_HEADER_BG     := APalette.HeaderBg;
+  FLAT_BORDER        := APalette.Border;
+  FLAT_BORDER_STRONG := APalette.BorderStrong;
+  FLAT_TRACK         := APalette.Track;
+  FLAT_TEXT          := APalette.Text;
+  FLAT_TEXT_DISABLED := APalette.TextDisabled;
+end;
+
+procedure SetCDFlatPalette(APalette: TCDFlatPaletteKind);
+begin
+  if (APalette = fpkCustom) or (APalette = CDFlatPaletteKind) then Exit;
+  CDFlatPaletteKind := APalette;
+  CDApplyFlatPalette(CDFlatPresets[APalette]);
+  CDRefreshAllDrawers;
+end;
+
+procedure SetCDFlatPaletteCustom(const APalette: TCDFlatPalette);
+begin
+  CDApplyFlatPalette(APalette);
+  CDFlatPaletteKind := fpkCustom;
+  CDRefreshAllDrawers;
+end;
+
+function GetCDFlatPaletteKind: TCDFlatPaletteKind;
+begin
+  Result := CDFlatPaletteKind;
+end;
+
+function GetCDFlatPalette: TCDFlatPalette;
+begin
+  Result.Accent        := FLAT_ACCENT;
+  Result.AccentHover   := FLAT_ACCENT_HOVER;
+  Result.AccentPress   := FLAT_ACCENT_PRESS;
+  Result.Face          := FLAT_FACE;
+  Result.FaceAlt       := FLAT_FACE_ALT;
+  Result.HeaderBg      := FLAT_HEADER_BG;
+  Result.Border        := FLAT_BORDER;
+  Result.BorderStrong  := FLAT_BORDER_STRONG;
+  Result.Track         := FLAT_TRACK;
+  Result.Text          := FLAT_TEXT;
+  Result.TextDisabled  := FLAT_TEXT_DISABLED;
+end;
+
+procedure SetCDDefaultStyle(AStyle: TCDDrawStyle);
+begin
+  if (AStyle = dsDefault) or (GetDrawer(AStyle) = nil) then Exit;
+  if DefaultStyle = AStyle then Exit;
+  DefaultStyle := AStyle;
+  CDRefreshAllDrawers;
+end;
+
+function GetCDDefaultStyle: TCDDrawStyle;
+begin
+  Result := DefaultStyle;
+end;
 
 initialization
   RegisterDrawer(TCDDrawerCommon.Create, dsCommon);
+  RegisterDrawer(TCDDrawerFlat.Create, dsExtra1);
+  DefaultStyle := dsExtra1;
 end.
 

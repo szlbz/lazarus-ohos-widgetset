@@ -70,6 +70,13 @@ begin
     else if csRequiresKeyboardInput in ALCLControl.ControlStyle then
       ShowVirtualKeyboard();
 
+    { Mark the keyboard-focused button so RenderForm can draw a focus ring.
+      Pointer clicks clear CDKeyboardNavFocus, so they never mark a button. }
+    if CDKeyboardNavFocus and (ALCLControl is TCustomButton) then
+      CDSetButtonFocusMark(TCustomButton(ALCLControl), True)
+    else
+      CDSetButtonFocusMark(nil, False);
+
     // Invalidate the entire window to reflect the focus change
     LCLIntf.InvalidateRect(lForm.Handle, nil, False);
   end;

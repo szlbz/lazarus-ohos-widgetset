@@ -387,7 +387,7 @@ begin
   {$endif}
 
   // brush color
-  lBrush.FPColor := TColorToFPColor(LogBrush.lbColor);
+  lBrush.FPColor := TColorToFPColor(ColorToRGB(LogBrush.lbColor)); { resolve system colours }
 
   // brush style
   case LogBrush.lbStyle of
@@ -653,7 +653,7 @@ begin
       [LogPen.lopnStyle, LogPen.lopnColor, Result]));
   {$endif}
 
-  lPen.FPColor := TColorToFPColor(LogPen.lopnColor);
+  lPen.FPColor := TColorToFPColor(ColorToRGB(LogPen.lopnColor)); { resolve system colours }
 
   case LogPen.lopnStyle and PS_STYLE_MASK of
     PS_SOLID:     lPen.Style := psSolid;
@@ -2321,6 +2321,7 @@ end;
   Params:  none
   Returns: Nothing
  ------------------------------------------------------------------------------}
+
 function TCDWidgetSet.ExtTextOut(DC: HDC; X, Y: Integer; Options: Longint;
   Rect: PRect; Str: PChar; Count: Longint; Dx: PInteger): Boolean;
 var
@@ -6235,9 +6236,17 @@ end;*)
            Color - Specifies the color of the text.
   Returns: The previous color if succesful, CLR_INVALID otherwise
  ------------------------------------------------------------------------------}
+{ 相对亮度（0..255）。 }
+function CDLuminanceOf(ARGB: TColorRef): Integer;
+begin
+  Result := ((ARGB and $FF) * 299 + ((ARGB shr 8) and $FF) * 587
+    + ((ARGB shr 16) and $FF) * 114) div 1000;
+end;
+
 function TCDWidgetSet.SetTextColor(DC: HDC; Color: TColorRef): TColorRef;
 var
   LazDC: TLazCanvas absolute DC;
+  lTextColor: TColorRef;
 begin
   {$ifdef VerboseCDDrawing}
     DebugLn(Format('[TCDWidgetSet.SetTextColor]  DC: %x Color: %8x', [DC, Color]));
@@ -6249,7 +6258,26 @@ begin
   if LazDC.Font <> nil then
   begin
     Result := FPColorToTColorRef(LazDC.Font.FPColor);
-    LazDC.Font.FPColor := TColorToFPColor(Color);
+    { TCanvas.CreateFont passes Font.GetColor here. A system colour
+      (clWindowText, clBtnText, ...) was converted at font creation and
+      would stay black after a dark palette is applied. Resolve it through
+      ColorToRGB -> GetSysColor -> the live drawer palette on every draw. }
+    lTextColor := ColorToRGB(TColor(Color));
+
+    { 写死的文字色也得救一下：报表预览工具条上那两个带标题的面板就是
+      Font.Color = clBlack，切到深色主题后是黑字压深色底，一个字都看不见。
+      改控件的 Font 会触发 FontChanged -> Invalidate（重绘死循环，还会顺带
+      把 ParentFont 关掉），所以在这里按"当前正在绘制的那个控件的底色"判断
+      对比度，看不出来就换用调色板的文字色。CDOhosTextBgColor 由
+      RenderWinControl / RenderForm 在每帧绘制前设置。 }
+    if (CDOhosTextBgColor <> clNone)
+       and (CDLuminanceOf(lTextColor) < 128)
+       and (CDLuminanceOf(ColorToRGB(CDOhosTextBgColor)) < 128)
+       and (CDLuminanceOf(ColorToRGB(CDOhosTextBgColor))
+            - CDLuminanceOf(lTextColor) < 70) then
+      lTextColor := ColorToRGB(GetDefaultDrawer().FallbackPalette.WindowText);
+
+    LazDC.Font.FPColor := TColorToFPColor(lTextColor);
   end;
 end;
 

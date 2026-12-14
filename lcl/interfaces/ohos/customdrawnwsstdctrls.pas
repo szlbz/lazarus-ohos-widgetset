@@ -35,8 +35,8 @@ uses
   math,
   // LCL
   Classes, Types, StdCtrls, Controls, Forms, SysUtils, InterfaceBase, LCLType,
-  Graphics, Clipbrd, LazUTF8, lmessages,
-  customdrawncontrols, LCLProc,
+  Graphics, Clipbrd, LazUTF8, lmessages, LCLMessageGlue,
+  customdrawncontrols, customdrawndrawers, LCLProc,
   // Widgetset
   WSProc, WSStdCtrls, WSLCLClasses, CustomDrawnWsControls, customdrawnproc,
   customdrawnprivate;
@@ -871,10 +871,17 @@ procedure TCDDropDownList.Paint;
 var
   I, ItemH, TxtY, Count: Integer;
   R: TRect;
+  lPal: TCDColorPalette;
 begin
+  { The dropdown is a plain LCL control, so it must paint from the live drawer
+    palette instead of clWhite/clBlack: on the dark/forest/... presets the
+    list otherwise stayed a white slab with black text underneath a dark
+    combo box. }
+  lPal := GetDefaultDrawer().FallbackPalette;
   Canvas.Brush.Style := bsSolid;
-  Canvas.Brush.Color := clWhite;
-  Canvas.Pen.Color := clGray;
+  Canvas.Brush.Color := lPal.Window;
+  Canvas.Font.Color := lPal.WindowText;
+  Canvas.Pen.Color := lPal.WindowFrame;
   Canvas.FillRect(ClientRect);
 
   if FCombo <> nil then
@@ -889,18 +896,18 @@ begin
 
       if I = FCombo.ItemIndex then
       begin
-        Canvas.Brush.Color := clHighlight;
-        Canvas.Font.Color := clHighlightText;
+        Canvas.Brush.Color := lPal.Highlight;
+        Canvas.Font.Color := lPal.HighlightText;
       end
       else if I = FHot then
       begin
-        Canvas.Brush.Color := clDropDownHot;
-        Canvas.Font.Color := clBlack;
+        Canvas.Brush.Color := lPal.BtnFace;
+        Canvas.Font.Color := lPal.WindowText;
       end
       else
       begin
-        Canvas.Brush.Color := clWhite;
-        Canvas.Font.Color := clBlack;
+        Canvas.Brush.Color := lPal.Window;
+        Canvas.Font.Color := lPal.WindowText;
       end;
       Canvas.Brush.Style := bsSolid;
       Canvas.FillRect(R);
@@ -913,6 +920,7 @@ begin
   end;
 
   Canvas.Brush.Style := bsClear;
+  Canvas.Pen.Color := lPal.WindowFrame;
   Canvas.Rectangle(0, 0, ClientWidth, ClientHeight);
 end;
 
@@ -933,10 +941,16 @@ begin
   Idx := ItemAt(Y);
   if Idx < 0 then Exit;
   lCombo := FCombo;
-  { 走 LCL 的公开路径：ItemIndex 的 setter 会更新 Text / 触发 OnChange，并把
-    新索引推回注入控件重画；DroppedDown := False 由 widgetset 收起列表。 }
+  { 走 LCL 的公开路径：ItemIndex 的 setter 会把新索引推回注入控件重画，
+    但它不会发 LM_CHANGED（TCustomComboBox.SetItemIndex 只调用
+    WidgetSet.SetItemIndex），所以 OnChange 必须在这里显式补发，否则
+    “配色”这类下拉选择回调永远不执行。DroppedDown := False 由 widgetset
+    收起列表。 }
   if lCombo.ItemIndex <> Idx then
+  begin
     lCombo.ItemIndex := Idx;
+    LCLSendChangedMsg(lCombo, 0);
+  end;
   lCombo.DroppedDown := False;
 end;
 
@@ -974,7 +988,13 @@ begin
       begin
         if (FHot >= 0) and (FHot < Count) then
         begin
-          FCombo.ItemIndex := FHot;
+          if FCombo.ItemIndex <> FHot then
+          begin
+            FCombo.ItemIndex := FHot;
+            { 同 MouseDown：SetItemIndex 不触发 LM_CHANGED，键盘选择也要补发，
+              否则方向键 + 回车选中的配色不会应用。 }
+            LCLSendChangedMsg(FCombo, 0);
+          end;
           FCombo.DroppedDown := False;
         end;
         Key := 0;

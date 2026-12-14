@@ -563,6 +563,7 @@ begin
     显示：反过来一样。新出现的控件（下拉列表、刚切到可见的按钮）如果不让
     它那块区域失效，它这次根本不会被画出来 —— 表现为"点了没反应"。 }
   if (AWinControl = nil) or (not AWinControl.HandleAllocated) then Exit;
+  CDNormalizeControlPaletteColor(AWinControl);
   lCDWinControl := TCDWinControl(AWinControl.Handle);
   lParentIsForm := (AWinControl.Parent <> nil) and (AWinControl.Parent is TCustomForm);
   if (lCDWinControl.Region = nil) or (AWinControl.Parent = nil)

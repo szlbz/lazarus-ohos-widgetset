@@ -35,6 +35,15 @@ begin
   if W <= 0 then W := 480;
   if H <= 0 then H := 800;
 
+  { 内嵌窗体（Parent <> nil，例如控件画廊）不是顶层窗口，它的背景应当跟
+    宿主调色板走。应用代码常把它设成 clWhite；这个显式值会把整页冻在白色，
+    而里面的控件由 drawer 现取调色板重画，于是深色下出现“页面白、控件黑”。
+    这里把内嵌窗体的默认白底归一成 clForm（调色板 Form 色），子面板的
+    ParentColor 会随 CM_PARENTCOLORCHANGED 一起更新。 }
+  if (AWinControl is TCustomForm) and (AWinControl.Parent <> nil)
+     and (TCustomForm(AWinControl).Color = clWhite) then
+    TCustomForm(AWinControl).Color := clForm;
+
   WI := TOHOSWindowInfo.Create(AWinControl, OHOSNativeWindow, W, H);
   CDWidgetSet.FOHOSWindowList.Add(WI);
   { Cache the caption for the title bar.  At this point the handle is not yet
@@ -70,6 +79,13 @@ begin
   WI.PendingDraw := True;
   if AWinControl.Visible then
   begin
+    { 内嵌窗体即使句柄创建时 Parent 还没接上，显示时一定已挂在宿主里。
+      这里再归一一次白底：窗体 Color 改成 clForm 后，ParentColor 的子面板
+      会收到 CM_PARENTCOLORCHANGED，整页背景跟当前调色板一起变。 }
+    if (AWinControl is TCustomForm)
+       and (GetCDFlatPaletteKind <> fpkLightBlue)
+       and (TCustomForm(AWinControl).Color = clWhite) then
+      TCustomForm(AWinControl).Color := clForm;
     { ShowForm also assigns lCurrentForm, which is what routes input events. }
     WI.Visible := True;
     ShowForm(WI);

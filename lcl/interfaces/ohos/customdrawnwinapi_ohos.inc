@@ -388,6 +388,7 @@ function TCDWidgetSet.SetScrollInfo(Handle: HWND; SBStyle: Integer;
   ScrollInfo: TScrollInfo; bRedraw: Boolean): Integer;
 var
   lSvc: TCDScrollBars;
+  lBar: TScrollBar;
 begin
   Result := 0;
   if (Handle = 0) or CDScrollInfoBusy then Exit;
@@ -402,6 +403,18 @@ begin
     lSvc.StoreParams(SBStyle, ScrollInfo);
   finally
     CDScrollInfoBusy := False;
+  end;
+  { LCL's TControlScrollBar.SetPosition uses our return value as its
+    authoritative FPosition. The host TScrollBar clamps Position to a
+    transient layout Max (sometimes 16), which dragged LCL back and made
+    both axes unable to reach the end. LCL has already clamped nPos to its
+    own Range, so echo it back like a native SetScrollInfo. }
+  if (ScrollInfo.fMask and SIF_POS) <> 0 then
+    Result := ScrollInfo.nPos
+  else
+  begin
+    lBar := lSvc.GetBar(SBStyle);
+    if lBar <> nil then Result := lBar.Position;
   end;
 end;
 

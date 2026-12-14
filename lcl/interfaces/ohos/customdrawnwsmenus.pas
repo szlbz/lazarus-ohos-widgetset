@@ -83,16 +83,26 @@ implementation
 uses
   StdCtrls, ExtCtrls, LCLIntf, customdrawndrawers, customdrawnproc;
 
-const
-  { Menu surfaces use one low-saturation highlight so the caption stays
-    readable. clHighlight is not usable here: the customdrawn theme owns
-    no real system palette and resolves it to a saturated blue. }
-  CDMenuBackColor = $00FFFFFF;   // popup item background
-  { TColor is $00BBGGRR, not $00RRGGBB: the literal for #CCE8FF is
-    $00FFE8CC. Writing $00CCE8FF asks for #FFE8CC, a peach that does not
-    match the menu bar's own hover colour. }
-  CDMenuHotBackColor = $00FFE8CC; // hover background, #CCE8FF
-  CDMenuTextColor = $00000000;   // caption colour, normal and hover
+{ Pop-up colours are read from the active drawer palette at popup time.
+  With the former fixed constants ($00FFFFFF / $00FFE8CC / black) the
+  drop-down stayed white after a runtime switch to a dark palette; the
+  drawer then re-applied Palette.WindowText to the items, producing
+  light-on-white captions. Menu-bar drop-downs and combobox pick lists
+  share this form, so both are fixed by reading the palette here. }
+function CDMenuPopupBackColor: TColor;
+begin
+  Result := GetDefaultDrawer().FallbackPalette.Menu;
+end;
+
+function CDMenuPopupHotColor: TColor;
+begin
+  Result := GetDefaultDrawer().FallbackPalette.MenuHighlight;
+end;
+
+function CDMenuPopupTextColor: TColor;
+begin
+  Result := GetDefaultDrawer().FallbackPalette.MenuText;
+end;
 
 type
   TCDPopUpMenuForm = class(TForm)
@@ -120,10 +130,10 @@ begin
     if Items[i] = nil then Continue;
     IsHot := Items[i] = ASender;
     if IsHot then
-      Items[i].Color := CDMenuHotBackColor
+      Items[i].Color := CDMenuPopupHotColor
     else
-      Items[i].Color := CDMenuBackColor;
-    Items[i].Font.Color := CDMenuTextColor;
+      Items[i].Color := CDMenuPopupBackColor;
+    Items[i].Font.Color := CDMenuPopupTextColor;
   end;
 end;
 
@@ -276,7 +286,7 @@ begin
   CurCDPopUpMenu.Frame.BevelOuter := bvRaised;
   CurCDPopUpMenu.Frame.BevelWidth := BorderPx;
   CurCDPopUpMenu.Frame.Caption := '';
-  CurCDPopUpMenu.Frame.Color := CDMenuBackColor;
+  CurCDPopUpMenu.Frame.Color := CDMenuPopupBackColor;
   CurCDPopUpMenu.Left := X;
   CurCDPopUpMenu.Top := Y;
   ItemHeight := Abs(MenuFont.Height) + 6;
@@ -321,9 +331,9 @@ begin
       transparent; the hover highlight needs that. }
     CurItem.Transparent := False;
     CurItem.ParentColor := False;
-    CurItem.Color := CDMenuBackColor;
+    CurItem.Color := CDMenuPopupBackColor;
     CurItem.Font.Assign(MenuFont);
-    CurItem.Font.Color := CDMenuTextColor;
+    CurItem.Font.Color := CDMenuPopupTextColor;
     { The entries are plain TStaticText, so nothing renders the shortcut;
       append it to the caption the same way a native menu right-aligns it. }
     if APopUpMenu.Items[i].ShortCut <> 0 then

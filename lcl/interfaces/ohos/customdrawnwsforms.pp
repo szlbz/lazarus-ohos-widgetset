@@ -36,12 +36,13 @@ uses
   // LazUtils
   LazSysUtils,
   // LCL
-  Controls, LCLType, Forms, LCLProc, GraphType, IntfGraphics, lazcanvas,
+  Controls, Graphics, LCLType, Forms, LCLProc, GraphType, IntfGraphics, lazcanvas,
   lazregions, LCLIntf, Lmessages, LazUTF8,
   customdrawncontrols,
   // Widgetset
   InterfaceBase, WSForms, WSProc, WSLCLClasses, LCLMessageGlue,
-  customdrawnwscontrols, customdrawnint, customdrawnproc, customdrawnprivate;
+  customdrawn_common, customdrawnwscontrols, customdrawnint, customdrawnproc,
+  customdrawnprivate;
 
 type
   { TCDWSScrollingWinControl }
