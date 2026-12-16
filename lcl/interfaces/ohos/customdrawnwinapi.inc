@@ -26,6 +26,68 @@
 //##apiwiz##sps##   // Do not remove, no wizard declaration before this line
 
 {------------------------------------------------------------------------------
+  线条颜色的兜底适配（内部辅助函数，不是 WinAPI 实现）
+ ------------------------------------------------------------------------------}
+{ 相对亮度（0..255）。 }
+function CDLuminanceOf(ARGB: TColorRef): Integer;
+begin
+  Result := ((ARGB and $FF) * 299 + ((ARGB shr 8) and $FF) * 587
+    + ((ARGB shr 16) and $FF) * 114) div 1000;
+end;
+
+{ 深色主题下 LCL 仍然按浅色习惯画线：TCustomGrid 的单元格网格线默认是
+  GridLineColor = clSilver（$C0C0C0，显式 RGB，不跟调色板走），放到深色底
+  上就是一条白线，反差太大。这里把这类"中性浅灰"的显式线色压到调色板
+  Window 底色的亮度附近 —— 彩色线（选中框、强调色）不认，系统色
+  （cl3DHilight 之类）交给调色板解析，本来就暗的线也不动。只保留 18% 的
+  原色偏移，线仍看得见，但不抢眼。 }
+function CDAdaptPenColor(const AColor: TColor): TColor;
+const
+  CKeepPercent = 18;
+  CMaxChroma   = 26;    // R/G/B 极差超过它就算彩色线，保持不动
+  CMinLum      = 150;   // 比这更暗的线在深色底上本来就不刺眼
+  CMinContrast = 60;    // 与目标底色的亮度差，小于它说明已经够接近
+var
+  lSrc, lBase: TColorRef;
+  lR, lG, lB, lBR, lBG, lBB: Integer;
+  lLum, lBaseLum, lMax, lMin: Integer;
+begin
+  Result := AColor;
+  if AColor = clNone then Exit;
+  { 系统色（负值）本来就按调色板解析，不必再压一层。 }
+  if PtrInt(AColor) < 0 then Exit;
+
+  lBase := ColorToRGB(GetDefaultDrawer().FallbackPalette.Window);
+  lBaseLum := CDLuminanceOf(lBase);
+  if lBaseLum >= 128 then Exit;   // 浅色主题：原样
+
+  lSrc := ColorToRGB(AColor);
+  lR := lSrc and $FF;
+  lG := (lSrc shr 8) and $FF;
+  lB := (lSrc shr 16) and $FF;
+  lLum := CDLuminanceOf(lSrc);
+  if lLum < CMinLum then Exit;
+
+  lMax := lR;
+  if lG > lMax then lMax := lG;
+  if lB > lMax then lMax := lB;
+  lMin := lR;
+  if lG < lMin then lMin := lG;
+  if lB < lMin then lMin := lB;
+  if lMax - lMin > CMaxChroma then Exit;
+
+  if lLum - lBaseLum < CMinContrast then Exit;
+
+  lBR := lBase and $FF;
+  lBG := (lBase shr 8) and $FF;
+  lBB := (lBase shr 16) and $FF;
+  lR := lBR + (lR - lBR) * CKeepPercent div 100;
+  lG := lBG + (lG - lBG) * CKeepPercent div 100;
+  lB := lBB + (lB - lBB) * CKeepPercent div 100;
+  Result := TColor(lR or (lG shl 8) or (lB shl 16));
+end;
+
+{------------------------------------------------------------------------------
   Function: Arc
   Params: DC: HDC; Left,Top,Right,Bottom,angle1,angle2 : Integer
   Returns: Boolean
@@ -2351,8 +2413,10 @@ begin
   if not IsValidDC(DC) then Exit;
   lDestIntfImage := TLazIntfImage(lDestCanvas.Image);
 
-  if (lDestCanvas.Font = nil) or (lDestCanvas.Font.Size = 0) then lFontSize := DefaultFontSize
-  else lFontSize := Abs(lDestCanvas.Font.Size);
+  if (lDestCanvas.Font = nil) or (lDestCanvas.Font.Size = 0) then
+    lFontSize := DefaultFontSize
+  else
+    lFontSize := Abs(lDestCanvas.Font.Size);
 
   // Preparations finished, draw it using LazFreeType
 
@@ -5641,7 +5705,23 @@ begin
   if aObject is TFPCustomFont then
   begin
     {$ifdef VerboseCDDrawing}ObjType := 'Font';{$endif}
+    { 只接受真正的 CD 字体（TLazCDCustomFont）。
 
+      TLazCanvas.AssignedFont 在画布从未选过字体时返回一个临时 TFPEmptyFont
+      （Size=0）。LCL 的 TCanvas.CreateFont 会把 SelectObject 的返回值当作
+      "旧字体句柄" 记到 FSavedFontHandle 里，之后 FontChanging / DeselectHandles
+      又通过 SelectObject(FHandle, FSavedFontHandle) 把它选回来。它不是字体：
+        * AssignFontData 会把画布字体 Size 清成 0，ExtTextOut 于是退回
+          DefaultFontSize(10pt)，整个主窗体的文字在弹过一次对话框后全部变小
+          （对话框的窗体/控件触发了这条保存-恢复路径）；
+        * 下面 TLazCDCustomFont(lFont).FTFont 的强转还会读到野指针。
+      遇到这种"空字体"就当作取消选择：保持画布当前字体不变，仅清掉 ExtraFontData
+      的关联（当前字体仍由 canvas.Font 保留，ExtTextOut 继续可用）。 }
+    if not (aObject is TLazCDCustomFont) then
+    begin
+      Result := 0;
+      Exit;
+    end;
     Result := HGDIOBJ(TLazCanvas(DC).AssignedFont);
     TLazCanvas(DC).AssignFontData(lFont); // := doesn't work and Assign() raises exceptions
     TLazCanvas(DC).AssignedFont := lFont;
@@ -5656,6 +5736,11 @@ begin
     Result := HGDIOBJ(TLazCanvas(DC).AssignedPen);
     TLazCanvas(DC).AssignPenData(lPen); // := doesn't work and Assign() raises exceptions
     TLazCanvas(DC).AssignedPen := lPen;
+    { 深色主题下把 clSilver 这类"中性浅灰"的显式线色压暗（网格线就是用这个
+      颜色画的），否则深色底上会出现刺眼的白线。见 CDAdaptPenColor。 }
+    if TLazCanvas(DC).Pen <> nil then
+      TLazCanvas(DC).Pen.FPColor := TColorToFPColor(
+        CDAdaptPenColor(FPColorToTColor(TLazCanvas(DC).Pen.FPColor)));
   end
   else if aObject is TFPCustomBrush then
   begin
@@ -6236,13 +6321,7 @@ end;*)
            Color - Specifies the color of the text.
   Returns: The previous color if succesful, CLR_INVALID otherwise
  ------------------------------------------------------------------------------}
-{ 相对亮度（0..255）。 }
-function CDLuminanceOf(ARGB: TColorRef): Integer;
-begin
-  Result := ((ARGB and $FF) * 299 + ((ARGB shr 8) and $FF) * 587
-    + ((ARGB shr 16) and $FF) * 114) div 1000;
-end;
-
+{ 相对亮度函数 CDLuminanceOf 见本单元开头的辅助函数区。 }
 function TCDWidgetSet.SetTextColor(DC: HDC; Color: TColorRef): TColorRef;
 var
   LazDC: TLazCanvas absolute DC;

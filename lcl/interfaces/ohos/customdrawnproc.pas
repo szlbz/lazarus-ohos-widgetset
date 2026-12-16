@@ -173,6 +173,10 @@ type
                          FText），之后由 TCDWSCustomForm.SetText 增量更新。 }
     FDrawLeft, FDrawTop: Integer;
     FMaximized: Boolean;
+    { 关闭按钮悬停：指针在关闭按钮上时整块红底、× 变白（扁平风格，与
+      drmkms / wayland 一致）。由 OHOSWindowFrameInput 在指针移动时更新，
+      CDOhosDrawWindowFrame 读取。 }
+    CloseBtnHover: Boolean;
     FCaptionCache: string;
     property DrawLeft: Integer read FDrawLeft write FDrawLeft;
     property DrawTop: Integer read FDrawTop write FDrawTop;
@@ -1024,8 +1028,20 @@ begin
   Result := AColor;
   { 系统色（clForm / clWindow / clBtnFace…）本来就按调色板解析，不必适配。 }
   if (AColor = clNone) or (PtrInt(AColor) < 0) then Exit;
-  if not CDPaletteIsDark then Exit;
   lSrc := ColorToRGB(AColor);
+
+  if not CDPaletteIsDark then
+  begin
+    { 浅色主题下也有一种要救的情况：容器把背景写死成纯白。浅色蓝的 Form 是
+      淡蓝(235,240,245)，整页纯白时露出的是白斑，"控件"页看着就不像浅蓝主题
+      —— 其它配色的 Form 本来就接近白，所以只有它显眼。这里只换纯白，别的
+      显式浅色一律不动：报表纸面那种白是绘制出来的，不是控件底色，不受影响；
+      输入框的白底走 clWindow（系统色，上面已 Exit）。 }
+    if lSrc = clWhite then
+      Result := ColorToRGB(GetDefaultDrawer().FallbackPalette.Form);
+    Exit;
+  end;
+
   lR := lSrc and $FF;
   lG := (lSrc shr 8) and $FF;
   lB := (lSrc shr 16) and $FF;
@@ -2245,7 +2261,7 @@ var
     "深色配色时，窗口的文字是黑色的"。 }
   lPal: TCDColorPalette;
   CDFrameBorderC, CDFrameFace, CDFrameLine: TColor;
-  CDFBtnFace, CDFBtnBorder, CDFBtnGlyph, CDTitleText: TColor;
+  CDFBtnGlyph, CDTitleText: TColor;
 begin
   if (ABase = nil) or (ABase.Canvas = nil) or (ABase.Canvas.Image = nil) then Exit;
   if (AWI = nil) or (AWI.LCLForm = nil) or (not AWI.Visible) then Exit;
@@ -2256,8 +2272,6 @@ begin
   CDFrameBorderC := ColorToRGB(lPal.WindowFrame);
   CDFrameFace    := ColorToRGB(lPal.ActiveCaption);
   CDFrameLine    := ColorToRGB(lPal.BtnShadow);
-  CDFBtnFace     := ColorToRGB(lPal.BtnFace);
-  CDFBtnBorder   := ColorToRGB(lPal.BtnShadow);
   CDFBtnGlyph    := ColorToRGB(lPal.CaptionText);
   CDTitleText    := ColorToRGB(lPal.CaptionText);
 
@@ -2282,17 +2296,20 @@ begin
   CDOhosFillImageRect32(ABase.Image, Rect(IX0, IY0 - TH, IX1, IY0), CDFrameFace);
   CDOhosFillImageRect32(ABase.Image, Rect(IX0, IY0 - B, IX1, IY0), CDFrameLine);
 
-  { 2) 关闭按钮：底色 + 1px 边 + ×。 }
+  { 2) 关闭按钮：扁平风格 —— 不再画灰底方块和 1px 边框，10x10 的 1px ×
+        直接落在标题条上（22px 命中区，四边各 6px 居中）。悬停时整块
+        红底、× 变白，与 drmkms / wayland 后端保持一致。 }
   bx0 := IX1 - 6 - CS;
   by0 := IY0 - TH + (TH - CS) div 2;
   bx1 := bx0 + CS;
   by1 := by0 + CS;
-  CDOhosFillImageRect32(ABase.Image, Rect(bx0, by0, bx1, by1), CDFBtnFace);
-  CDOhosFillImageRect32(ABase.Image, Rect(bx0, by0, bx1, by0 + 1), CDFBtnBorder);
-  CDOhosFillImageRect32(ABase.Image, Rect(bx0, by1 - 1, bx1, by1), CDFBtnBorder);
-  CDOhosFillImageRect32(ABase.Image, Rect(bx0, by0, bx0 + 1, by1), CDFBtnBorder);
-  CDOhosFillImageRect32(ABase.Image, Rect(bx1 - 1, by0, bx1, by1), CDFBtnBorder);
-  Sz2 := 8;
+  if AWI.CloseBtnHover then
+  begin
+    CDOhosFillImageRect32(ABase.Image, Rect(bx0, by0, bx1, by1),
+      RGBToColor(232, 17, 35));
+    CDFBtnGlyph := RGBToColor(255, 255, 255);
+  end;
+  Sz2 := 10;
   GX := bx0 + (CS - Sz2) div 2;
   GY := by0 + (CS - Sz2) div 2;
   for I := 0 to Sz2 - 1 do

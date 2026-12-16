@@ -39,6 +39,7 @@ type
     function DrawComboBoxElement(DC: TCarbonDeviceContext; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
     function DrawHeaderElement(DC: TCarbonDeviceContext; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
     function DrawRebarElement(DC: TCarbonDeviceContext; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;*)
+    function DrawButtonElement(DC: TLazCanvas; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
     function DrawToolBarElement(DC: TLazCanvas; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
     function DrawTreeviewElement(DC: TLazCanvas; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
     function DrawHeaderElement(DC: TLazCanvas; Details: TThemedElementDetails; R: TRect; {%H-}ClipRect: PRect): TRect;
@@ -252,6 +253,84 @@ end;*)
 
   Draws a tool bar element with native Carbon look
  ------------------------------------------------------------------------------}
+{------------------------------------------------------------------------------
+  Method:  TCDThemeServices.DrawButtonElement
+
+  TSpeedButton 是 TGraphicControl，它经 ThemeServices.DrawElement 以 teButton
+  细节绘制，而不走 TCDControl。原先 DrawElement 的 teButton 分支被注释掉，导致
+  SpeedButton 既没有底色也没有边框。这里参照 drmkms 后端的实现，按 Flat 抽屉
+  画一个带统一边框的平坦按钮面，并用状态色区分悬停/按下。
+  标题文字不在这里绘制——TCustomSpeedButton.MeasureDraw 会在
+  PaintBackground 之后自己画。
+ ------------------------------------------------------------------------------}
+function TCDThemeServices.DrawButtonElement(DC: TLazCanvas;
+  Details: TThemedElementDetails; R: TRect; ClipRect: PRect): TRect;
+const
+  { 与 TCDDrawerFlat 相同的平坦调色板；放在局部以避免导出抽屉的私有常量。 }
+  FlatAccent       : TColor = $00FF840A;
+  FlatAccentHover  : TColor = $00FFB266;
+  FlatAccentPress  : TColor = $00FFC799;
+  FlatFace         : TColor = $00F7F9FB;
+  FlatFaceAlt      : TColor = $00EEF2F6;
+  FlatBorder       : TColor = $00D8DEE5;
+var
+  lCanvas: TCanvas;
+  lFace, lBorder: TColor;
+begin
+  Result := R;
+  if (R.Right <= R.Left) or (R.Bottom <= R.Top) then Exit;
+
+  if IsDisabled(Details) then
+  begin
+    lFace := FlatFaceAlt;
+    lBorder := FlatBorder;
+  end
+  else if IsPushed(Details) or IsChecked(Details) then
+  begin
+    lFace := FlatAccentPress;
+    lBorder := FlatAccent;
+  end
+  else if IsHot(Details) then
+  begin
+    lFace := FlatAccentHover;
+    lBorder := FlatAccent;
+  end
+  else
+  begin
+    lFace := FlatFace;
+    lBorder := FlatBorder;
+  end;
+
+  lCanvas := TCanvas.Create;
+  try
+    lCanvas.Handle := HDC(DC);
+    { 先填充，再显式画四条边线。Rectangle() 在该画布上会把右/下边多画出一个像素。 }
+    lCanvas.Brush.Style := bsSolid;
+    lCanvas.Brush.Color := lFace;
+    lCanvas.FillRect(R.Left, R.Top, R.Right, R.Bottom);
+    lCanvas.Pen.Style := psSolid;
+    lCanvas.Pen.Color := lBorder;
+    lCanvas.Line(R.Left, R.Top, R.Right - 1, R.Top);
+    lCanvas.Line(R.Left, R.Top, R.Left, R.Bottom - 1);
+    lCanvas.Line(R.Left, R.Bottom - 1, R.Right - 1, R.Bottom - 1);
+    lCanvas.Line(R.Right - 1, R.Top, R.Right - 1, R.Bottom - 1);
+
+    { 仅悬停时画内圈强调色，与 Flat 按钮抽屉一致。 }
+    if IsHot(Details) and (not IsPushed(Details)) and
+       ((R.Right - R.Left) > 6) and ((R.Bottom - R.Top) > 6) then
+    begin
+      lCanvas.Pen.Color := FlatAccent;
+      lCanvas.Line(R.Left + 2, R.Top + 2, R.Right - 3, R.Top + 2);
+      lCanvas.Line(R.Left + 2, R.Top + 2, R.Left + 2, R.Bottom - 3);
+      lCanvas.Line(R.Left + 2, R.Bottom - 3, R.Right - 3, R.Bottom - 3);
+      lCanvas.Line(R.Right - 3, R.Top + 2, R.Right - 3, R.Bottom - 3);
+    end;
+  finally
+    lCanvas.Handle := 0;
+    lCanvas.Free;
+  end;
+end;
+
 function TCDThemeServices.DrawToolBarElement(DC: TLazCanvas;
   Details: TThemedElementDetails; R: TRect; ClipRect: PRect): TRect;
 var
@@ -616,6 +695,7 @@ begin
       teButton: DrawButtonElement(Context, Details, R, ClipRect);
       teHeader: DrawHeaderElement(Context, Details, R, ClipRect);
       teRebar: DrawRebarElement(Context, Details, R, ClipRect);}
+  teButton: DrawButtonElement(LazDC, Details, R, ClipRect);
   teToolBar: DrawToolBarElement(LazDC, Details, R, ClipRect);
   teTreeview: DrawTreeviewElement(LazDC, Details, R, ClipRect);
   teHeader: DrawHeaderElement(LazDC, Details, R, ClipRect);

@@ -2158,8 +2158,9 @@ end;
 // and also imposes sanity limits on the caret
 procedure TCDEdit.DoManageVisibleTextStart;
 var
-  lVisibleText, lLineText, lLongest: String;
-  lVisibleTextCharCount, lAvailableWidth, lMaxStartY, lVisibleLines: Integer;
+  lLineText, lLongest: String;
+  lLineTextCharCount, lFitLeftOfCaret, lTailChars: Integer;
+  lAvailableWidth, lMaxStartY, lVisibleLines: Integer;
   lLongestW, lMaxStartX, i, lAcc: Integer;
 begin
   // Moved to the left and we need to adjust the text start
@@ -2169,7 +2170,6 @@ begin
 
   // Moved to the right and we need to adjust the text start
   lLineText := GetCurrentLine();
-  lVisibleText := UTF8Copy(lLineText, FEditState.VisibleTextStart.X, Length(lLineText));
   { 文字区宽度：原来是整控件宽度，光标因此能滚到竖条底下那条看不见的带子里。
     TextAreaWidth 已经把竖条扣掉了，这里再把左右内边距和外部抽屉（可编辑
     ComboBox 的下拉按钮）预留的 RightTextMargin 扣掉 —— DrawEdit 现在按这个
@@ -2180,29 +2180,40 @@ begin
     - FDrawer.GetMeasures(TCDEDIT_RIGHT_TEXT_SPACING)
     - FEditState.RightTextMargin;
   if lAvailableWidth < 1 then lAvailableWidth := 1;
-  { 逐字符量。"能放下几个字"不能用 Canvas.TextFitInfo：它走 widgetset 的
-    GetTextExtentExPoint，本后端没实现，返回的是个没用的数字，光标于是用
-    错误的步长横向滚动。 }
+  { 逐字符按**像素**量，不再数"能放下几个字"。原来的字数法隐含等宽假设：
+    "abc中国人民" 前面三个窄字母会把一屏字数撑大，从行首数出的可视字数偏大，
+    视图停在从 'c' 起的位置，末尾"民"被裁且右边留白。Canvas.TextFitInfo 走
+    widgetset 的 GetTextExtentExPoint，本后端没实现，同样不能用。
+
+    光标跟随改为**从光标向左**按像素累加，窗口宽度不再依赖正在计算的起点。 }
   Canvas.Font := EffectiveFont;
-  lVisibleTextCharCount := 0;
+  lLineTextCharCount := UTF8Length(lLineText);
   lAcc := 0;
-  for i := 1 to UTF8Length(lVisibleText) do
+  lFitLeftOfCaret := 0;
+  for i := FEditState.CaretPos.X downto 1 do
   begin
-    lAcc := lAcc + Canvas.TextWidth(UTF8Copy(lVisibleText, i, 1));
+    lAcc := lAcc + Canvas.TextWidth(UTF8Copy(lLineText, i, 1));
     if lAcc > lAvailableWidth then Break;
-    lVisibleTextCharCount := i;
+    Inc(lFitLeftOfCaret);
   end;
-  if lVisibleTextCharCount < 1 then lVisibleTextCharCount := 1;
-  FEditState.VisibleTextStart.X := Max(FEditState.CaretPos.X-lVisibleTextCharCount+1, FEditState.VisibleTextStart.X);
+  if lFitLeftOfCaret < 1 then lFitLeftOfCaret := 1;
+  FEditState.VisibleTextStart.X := Max(FEditState.CaretPos.X - lFitLeftOfCaret + 1,
+    FEditState.VisibleTextStart.X);
 
-  { 横向偏移上限：超过"当前行长度 - 可视字符数"就没有内容可显示了，删字之后
-    视图容易停在这种位置上，整块 memo 看起来是空的。
-
-    上限必须用**当前行**现算，不能读 DrawEdit 上一次绘制时发布的字段：那是
-    按旧文本长度算的，打完一个字它还是旧值，视图于是少滚一格，新字被裁在
-    文字区外面，看起来是"要再打一个字才显示"（Edit 和 grid 内置编辑器都中
-    这一枪）。DrawEdit 裁剪时用的是同一个式子，两边对得上。 }
-  lMaxStartX := UTF8Length(lLineText) - lVisibleTextCharCount + 1;
+  { 横向偏移上限：从**行尾**按像素回推能显示几个字，而不是从行首数。
+    "Chars - VisibleChars + 1" 的旧式假设等宽字宽，遇到前窄后宽的混排文本会
+    少滚一格，末尾中文字被裁。按尾部实际能放下的字数回推，视图才能到达真正
+    的行尾。上限同样必须用当前行现算，不能读 DrawEdit 上一次绘制发布的字段。 }
+  lAcc := 0;
+  lTailChars := 0;
+  for i := lLineTextCharCount downto 1 do
+  begin
+    lAcc := lAcc + Canvas.TextWidth(UTF8Copy(lLineText, i, 1));
+    if lAcc > lAvailableWidth then Break;
+    Inc(lTailChars);
+  end;
+  if lTailChars < 1 then lTailChars := 1;
+  lMaxStartX := lLineTextCharCount - lTailChars + 1;
   if lMaxStartX < 1 then lMaxStartX := 1;
   { 有横条时再受滚动范围约束：条只能拖到"最长行滚完"为止，光标不能跑到
     滚动条到头之后的位置。 }
@@ -5980,16 +5991,12 @@ begin
     ACanvas.Brush.Color := clWindow;
   ACanvas.FillRect(ClientRect);
 
-  { sunken frame }
-  ACanvas.Pen.Style := psSolid;
-  ACanvas.Pen.Width := 1;
-  ACanvas.Pen.Color := FlatBorderColor;
-  ACanvas.MoveTo(0, 0);
-  ACanvas.LineTo(ClientWidth - 1, 0);
-  ACanvas.LineTo(ClientWidth - 1, ClientHeight - 1);
-  ACanvas.Pen.Color := FlatHighlightColor;
-  ACanvas.LineTo(0, ClientHeight - 1);
-  ACanvas.LineTo(0, 0);
+  { 边框交给 drawer 画，和 TCDListBox / TCDEdit 用同一套：扁平样式是 1px 的
+    WindowFrame 实线，经典样式是 3D sunken。原来手绘四条线时，下边和左边用
+    color3DLight —— 浅色主题下那几乎就是白色，白底控件看着只剩半圈边，
+    用户反馈"扁平样式没有边框"。 }
+  GetDefaultDrawer().DrawSunkenFrame(ACanvas, Point(0, 0),
+    Size(ClientWidth, ClientHeight));
 
   if FLCL = nil then Exit;
 

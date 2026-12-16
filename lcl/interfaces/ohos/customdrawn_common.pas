@@ -1286,6 +1286,8 @@ var
   lSBBmp: TBitmap;
   { 文字区（控件矩形里真正能排字的范围）的宽度，以及逐段裁剪用的计数。 }
   lTextAreaW, lDrawCount, lFitCount, lRemainingW: Integer;
+  { 从行尾按真实像素回推的可显示字数，用于算滚动上限。 }
+  lTailChars, lTailW: Integer;
 
   { 从 lControlText 的第 AStartChar 个字符起，最多几个字能塞进 AMaxWidth
     像素里。纯文本分支原来把这个循环写在行内，选区分支却把整段直接丢给
@@ -1366,7 +1368,24 @@ begin
     让 VisibleTextStart.X 超过行长度，UTF8Copy 返回空串，整块 memo 看起来
     是空的。 }
   lLongest := CDLongestLine(ADest, AStateEx.Lines, lLongestW);
-  lMaxStartX := CDCharsForPx(ADest, lLongest, lLongestW - lContentW) + 1;
+  { 滚动上限必须从行尾按真实像素回推，而不是 CDCharsForPx(整行, 超出宽度)：
+    后者从行首数"能滚掉几个字"，遇到前窄后宽的混排（abc中国人民）会因 abc
+    偏窄而高估可滚字符数，把上限算小，视图停在行中间，末尾中文字被裁。
+    与控制端 DoManageVisibleTextStart 用同一套尾部回推算法，两端才一致。 }
+  lMaxStartX := 1;
+  if lLongest <> '' then
+  begin
+    lTailChars := 0;
+    lTailW := 0;
+    for i := UTF8Length(lLongest) downto 1 do
+    begin
+      lTailW := lTailW + ADest.TextWidth(UTF8Copy(lLongest, i, 1));
+      if lTailW > lTextAreaW then Break;
+      Inc(lTailChars);
+    end;
+    if lTailChars < 1 then lTailChars := 1;
+    lMaxStartX := UTF8Length(lLongest) - lTailChars + 1;
+  end;
   if lMaxStartX < 1 then lMaxStartX := 1;
   if AStateEx.VisibleTextStart.X > lMaxStartX then
     AStateEx.VisibleTextStart.X := lMaxStartX;
@@ -2347,7 +2366,10 @@ begin
     ItemIdx := AStateEx.TopIndex + i;
     if (ItemIdx < 0) or (ItemIdx >= AStateEx.Items.Count) then Continue;
     ItemY := DPIAdjustment(2) + i * LineHeight;
-    if ItemY >= ASize.cy - DPIAdjustment(2) then Break;
+    { 只画完整可见的行。最后那半行的文字会越过内框、压在边框上（用户反馈
+      "列表底部文字越界"）。本想用画布裁剪解决，但本后端的 IntersectClipRect
+      是空实现，ClipRect 不生效，所以直接不画不完整的行。 }
+    if ItemY + LineHeight > ASize.cy - DPIAdjustment(2) then Break;
 
     Selected := False;
     if (AStateEx.Selected <> nil) and (ItemIdx < AStateEx.Selected.Size) then
@@ -2446,7 +2468,8 @@ begin
     ItemIdx := AStateEx.TopIndex + i;
     if (ItemIdx < 0) or (ItemIdx >= AStateEx.Items.Count) then Continue;
     ItemY := Pad2 + i * LineHeight;
-    if ItemY >= ASize.cy - Pad2 then Break;
+    { 同 DrawListBox：只画完整可见的行，避免文字越出内框。 }
+    if ItemY + LineHeight > ASize.cy - Pad2 then Break;
 
     Selected := False;
     if (AStateEx.Selected <> nil) and (ItemIdx < AStateEx.Selected.Size) then
@@ -2491,19 +2514,46 @@ begin
     CheckSquareX := Pad4;
     CheckSquareY := ItemY + (LineHeight - CheckSquareSize) div 2;
 
-    ADest.Brush.Style := bsSolid;
-    ADest.Pen.Style   := psClear;
-    if ItemState = cbGrayed then ADest.Brush.Color := WIN2000_LIGHTGRAY_BACKGROUND
-    else if not IsEnabled    then ADest.Brush.Color := Palette.BtnFace
-    else                          ADest.Brush.Color := Palette.Window;
-    ADest.Rectangle(Bounds(CheckSquareX, CheckSquareY,
-      CheckSquareSize, CheckSquareSize));
-    DrawSunkenFrame(ADest, Point(CheckSquareX, CheckSquareY),
-      Size(CheckSquareSize, CheckSquareSize));
+    if IsFlatStyle then
+    begin
+      { 扁平样式下勾选框与 TCDCheckBox 保持一致：选中时 accent 填充，
+        勾由 TCDDrawerFlat.DrawTickmark 用 FLAT_FACE 画出（白勾压 accent）。
+        原来一律画白底 + sunken frame，白底上再画白勾 —— 浅色主题下勾和
+        底色几乎同色，看起来"没有勾"，点它当然也像没反应。 }
+      ADest.Pen.Style := psSolid;
+      ADest.Brush.Style := bsSolid;
+      if ItemState = cbUnchecked then
+      begin
+        ADest.Pen.Color := Palette.WindowFrame;   { flat: FLAT_BORDER }
+        ADest.Brush.Color := Palette.Window;      { flat: FLAT_FACE }
+      end
+      else
+      begin
+        ADest.Pen.Color := Palette.Highlight;     { flat: FLAT_ACCENT }
+        ADest.Brush.Color := Palette.Highlight;
+      end;
+      ADest.Rectangle(Bounds(CheckSquareX, CheckSquareY,
+        CheckSquareSize, CheckSquareSize));
+      if ItemState <> cbUnchecked then
+        DrawTickmark(ADest, Point(CheckSquareX + DPIAdjustment(3),
+          CheckSquareY + DPIAdjustment(3)), AState);
+    end
+    else
+    begin
+      ADest.Brush.Style := bsSolid;
+      ADest.Pen.Style   := psClear;
+      if ItemState = cbGrayed then ADest.Brush.Color := WIN2000_LIGHTGRAY_BACKGROUND
+      else if not IsEnabled    then ADest.Brush.Color := Palette.BtnFace
+      else                          ADest.Brush.Color := Palette.Window;
+      ADest.Rectangle(Bounds(CheckSquareX, CheckSquareY,
+        CheckSquareSize, CheckSquareSize));
+      DrawSunkenFrame(ADest, Point(CheckSquareX, CheckSquareY),
+        Size(CheckSquareSize, CheckSquareSize));
 
-    if ItemState in [cbChecked, cbGrayed] then
-      DrawTickmark(ADest, Point(CheckSquareX + DPIAdjustment(3),
-        CheckSquareY + DPIAdjustment(3)), AState);
+      if ItemState in [cbChecked, cbGrayed] then
+        DrawTickmark(ADest, Point(CheckSquareX + DPIAdjustment(3),
+          CheckSquareY + DPIAdjustment(3)), AState);
+    end;
 
     ADest.Brush.Style := bsClear;
     TextX := Pad4 + CheckW;
@@ -3181,6 +3231,7 @@ type
   TCDDrawerFlat = class(TCDDrawerCommon)
   public
     procedure LoadFallbackPaletteColors; override;
+    function IsFlatStyle: Boolean; override;
     procedure DrawFocusRect(ADest: TFPCustomCanvas; ADestPos: TPoint; ASize: TSize); override;
     procedure DrawRaisedFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize); override;
     procedure DrawSunkenFrame(ADest: TCanvas; ADestPos: TPoint; ASize: TSize); override;
@@ -3215,6 +3266,11 @@ type
     procedure DrawArrow(ADest: TCanvas; ADestPos: TPoint;
       ADirection: TCDControlState; ASize: Integer = 7); override;
   end;
+
+function TCDDrawerFlat.IsFlatStyle: Boolean;
+begin
+  Result := True;
+end;
 
 procedure TCDDrawerFlat.LoadFallbackPaletteColors;
 begin

@@ -352,13 +352,38 @@ procedure TCDWidgetSet.OHOSWindowFrameInput(AAction: LongInt;
 var
   WI, W, Base: TOHOSWindowInfo;
   I, NewL, NewT, NewW, NewH, DX, DY: Integer;
-  lModal: Boolean;
+  lModal, lHoverChanged, lNewHover: Boolean;
   CR: TRect;
 begin
   AHandled := False;
   if (FOHOSWindowList = nil) or (FOHOSWindowList.Count = 0) then Exit;
   Base := TOHOSWindowInfo(FOHOSWindowList[0]);
   if Base = nil then Exit;
+
+  { 关闭按钮悬停：指针落在受管窗口的关闭按钮上时点亮红底，移开复原。
+    只在状态变化时请求重画；MOVE 时立即合成一帧，不必等下一次刷新。
+    拖动标题栏/缩放框期间不跟踪（FDragWI <> nil）。 }
+  if FDragWI = nil then
+  begin
+    lHoverChanged := False;
+    for I := 1 to FOHOSWindowList.Count - 1 do
+    begin
+      WI := TOHOSWindowInfo(FOHOSWindowList[I]);
+      if (WI = nil) or (WI.LCLForm = nil) then Continue;
+      lNewHover := WI.Visible and (not WI.Maximized)
+        and CDOhosIsManagedWindow(WI.LCLForm)
+        and (CDOhosFrameZoneAt(WI, AX, AY) = CDOhzClose);
+      if lNewHover <> WI.CloseBtnHover then
+      begin
+        WI.CloseBtnHover := lNewHover;
+        WI.PendingDraw := True;
+        Base.PendingDraw := True;
+        lHoverChanged := True;
+      end;
+    end;
+    if lHoverChanged and (AAction = OHOS_MOUSE_ACTION_MOVE) then
+      OHOSPaintAllPending;
+  end;
 
   if AAction = OHOS_MOUSE_ACTION_DOWN then
   begin
@@ -968,8 +993,15 @@ begin
     end;
   end;
 
-  { 主窗体自身的损坏矩形（LCL Invalidate）。 }
-  if Base.PendingDraw and (not Base.FullDirty) and Base.HasDirtyRect then
+  { 主窗体自身的损坏矩形（LCL Invalidate）。主窗体带 FullDirty 时必须把整幅
+    屏面算进脏区域：否则在"主窗体 + 至少一个隐藏窗口"（例如主菜单弹出过一次
+    之后，下拉窗体关掉但对象仍在 FOHOSWindowList 里）时，本函数会因 DamageValid
+    为 False 走下面的"没有可见变化"提前退出，只清 PendingDraw 而不提交，且
+    FullDirty 一直留着让后续 AddDirtyRect 全部被吞 —— 主窗体从此再也不刷新，
+    表现为关闭对话框/子窗体后画面停在残影上，整个界面看起来卡死。 }
+  if Base.PendingDraw and Base.FullDirty then
+    AddDamage(Rect(0, 0, Base.Width, Base.Height))
+  else if Base.PendingDraw and Base.HasDirtyRect then
     AddDamage(Base.DirtyRect);
 
   { 连锁：与脏区域相交但未列入重画的窗口必须跟着整块重画。 }
@@ -1336,14 +1368,27 @@ begin
     SW_RESTORE, SW_SHOWNORMAL:
       begin
         Result := True;
-        WI.Maximized := False;
-        if lForm = nil then Exit;
-        { Restored* is what the LCL recorded before the window went maximized
-          (TCustomForm.SetRestoredBounds). Zero means "never maximized", in
-          which case there is nothing to restore. }
-        if (lForm.RestoredWidth > 0) and (lForm.RestoredHeight > 0) then
-          lForm.SetBounds(lForm.RestoredLeft, lForm.RestoredTop,
-            lForm.RestoredWidth, lForm.RestoredHeight);
+        if lForm = nil then
+        begin
+          WI.Maximized := False;
+          Exit;
+        end;
+        { 只有"确实处于最大化"的窗口才需要还原成 Restored*。
+
+          原先这里只要 RestoredWidth > 0 就无脑 SetBounds(Restored*)。
+          但 TCustomForm.AfterConstruction 会为每个新建窗体记录一次
+          Restored*，普通对话框（InputBox 等）创建时还没算位置，记录下来的
+          是 (0,0,W,H)；而 TCustomForm.Show 每次都会调用
+          ShowWindow(Handle, SW_SHOWNORMAL)，于是所有新弹出的对话框刚
+          摆好的屏幕居中坐标立刻被这个分支改回 (0,0)，表现为弹窗总是贴在
+          左上角。非最大化窗口的 SW_SHOWNORMAL 不应改动位置/尺寸。 }
+        if WI.Maximized then
+        begin
+          WI.Maximized := False;
+          if (lForm.RestoredWidth > 0) and (lForm.RestoredHeight > 0) then
+            lForm.SetBounds(lForm.RestoredLeft, lForm.RestoredTop,
+              lForm.RestoredWidth, lForm.RestoredHeight);
+        end;
       end;
 
     SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNA:
