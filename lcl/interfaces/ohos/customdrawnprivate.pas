@@ -206,6 +206,7 @@ begin
   AWindowHandle.LastMouseDownControl := nil;
   if lTarget = nil then lTarget := FindControlWhichReceivedEvent(
     AWindowHandle.LCLForm, AWindowHandle.Children, x, y);
+  if (lTarget = nil) or not lTarget.IsEnabled then Exit;
   lEventPos := FormPosToControlPos(lTarget, x, y);
   LCLSendMouseUpMsg(lTarget, lEventPos.x, lEventPos.y, Button, ShiftState);
 
@@ -271,6 +272,8 @@ begin
   GetCursorPos(MouseDownPos);}
 
   lTarget := FindControlWhichReceivedEvent(AWindowHandle.LCLForm, AWindowHandle.Children, x, y);
+  { 禁用控件不接收鼠标：命中测试已回退，这里兜底窗体本身被禁用的情况。 }
+  if (lTarget = nil) or not lTarget.IsEnabled then Exit;
   //DebugLn(Format('CallbackMouseDown lEventPos X=%d y=%d lTarget %s:%s',
   //  [lEventPos.X, lEventPos.y, lTarget.Name, lTarget.ClassName]));
   AWindowHandle.LastMouseDownControl := lTarget;
@@ -330,6 +333,7 @@ begin
     lTarget := FindControlWhichReceivedEvent(AWindowHandle.LCLForm, AWindowHandle.Children, x, y)
   else
     lTarget := AWindowHandle.LastMouseDownControl;
+  if (lTarget = nil) or not lTarget.IsEnabled then Exit;
 
   //DebugLn(Format('[CallbackMouseMove] X=%d Y=%d Control=%s', [X, Y, lTarget.Name]));
 
@@ -444,6 +448,10 @@ var
 begin
   if AWindowHandle.InputDisabled then Exit;
   lTarget := AWindowHandle.GetFocusedControl();
+  { 焦点控件被禁用时不接收键盘：退回窗体（窗体也禁用则丢弃）。 }
+  if (lTarget <> nil) and not lTarget.IsEnabled then
+    lTarget := AWindowHandle.LCLForm;
+  if (lTarget = nil) or not lTarget.IsEnabled then Exit;
   {$ifdef VerboseCDEvents}
    DebugLn(Format('CallbackKeyDown FocusedControl=%s:%s AKey=%x', [lTarget.Name, lTarget.ClassName, AKey]));
   {$endif}
@@ -534,7 +542,11 @@ var
 begin
   if AWindowHandle.InputDisabled then Exit;
   lTarget := AWindowHandle.GetFocusedControl();
+  { 焦点控件被禁用时不接收键盘：退回窗体（窗体也禁用则丢弃）。 }
+  if (lTarget <> nil) and not lTarget.IsEnabled then
+    lTarget := AWindowHandle.LCLForm;
   if lTarget = nil then Exit;
+  if not lTarget.IsEnabled then Exit;
   {$ifdef VerboseCDEvents}
    DebugLn(Format('CallbackKeyUp FocusedControl=%s:%s', [lTarget.Name, lTarget.ClassName]));
   {$endif}
@@ -556,11 +568,15 @@ var
 begin
   if AWindowHandle.InputDisabled then Exit;
   lTarget := AWindowHandle.GetFocusedControl();
+  { 焦点控件被禁用时不接收键盘：退回窗体（窗体也禁用则丢弃）。 }
+  if (lTarget <> nil) and not lTarget.IsEnabled then
+    lTarget := AWindowHandle.LCLForm;
   {$ifdef VerboseCDEvents}
    DebugLn(Format('CallbackKeyChar FocusedControl=%s:%s', [lTarget.Name, lTarget.ClassName]));
   {$endif}
 
   if lTarget = nil then Exit; // Fixes a crash
+  if not lTarget.IsEnabled then Exit;
   if Length(AChar) = 1 then
     lCharCode := Byte(AChar[1])
   else

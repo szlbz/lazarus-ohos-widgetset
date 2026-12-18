@@ -1942,6 +1942,8 @@ function FindControlWhichReceivedEvent(AForm: TCustomForm;
       if (lCur = nil) or (lCur.Region = nil) or (lCur.WinControl = nil) then
         Continue;
       if not lCur.WinControl.HandleObjectShouldBeVisible then Continue;
+      { 禁用控件（含其子树）不接收鼠标：IsEnabled 沿父级链检查。 }
+      if not lCur.WinControl.IsEnabled then Continue;
       R := lCur.Region.Rect;
       if (AX < R.Left) or (AY < R.Top) or (AX >= R.Right) or (AY >= R.Bottom) then
         Continue;

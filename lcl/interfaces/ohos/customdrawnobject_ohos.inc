@@ -62,6 +62,14 @@ end;
 
 procedure TCDWidgetSet.AppInit(var ScreenInfo: TScreenInfo);
 begin
+  { Record the thread that runs the LCL. On OHOS this is the thread started by
+    OHOS_LCL_Start (BeginThread), not the thread the RTL recorded as
+    MainThreadID when the library was loaded. FPC's CheckSynchronize and
+    TThread.Synchronize use MainThreadID as the GUI-thread test, so point it
+    at the LCL thread; otherwise CheckSynchronize (called from
+    AppProcessMessages) raises EThread on this thread. }
+  FLCLThreadID := GetCurrentThreadID;
+  MainThreadID := FLCLThreadID;
   ScreenInfo.PixelsPerInchX := 96;
   ScreenInfo.PixelsPerInchY := 96;
   ScreenInfo.ColorDepth := 32;
@@ -1163,6 +1171,8 @@ begin
   { Execute methods queued by TThread.Synchronize() on the main thread.
     Without this, a worker thread calling Synchronize() blocks forever. }
   CheckSynchronize();
+  { Deliver PostMessage / cross-thread SendMessage requests. }
+  CDDrainWindowMessages;
   { Events arrive on the ArkTS/NAPI thread and are queued by the app shell.
     Drain them here on the LCL thread to keep all LCL calls single-threaded. }
   if Assigned(OHOSProcessExternalEvents) then
