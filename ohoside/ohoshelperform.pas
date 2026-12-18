@@ -20,6 +20,7 @@ type
     BtnConfig: TButton;
     BtnClose: TButton;
     LblProject: TLabel;
+    LblBusy: TLabel;
     procedure BuildDeployClick(Sender: TObject);
     procedure BuildOnlyClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
@@ -32,6 +33,7 @@ type
     function BuildScriptName(const ATarget: string): string;
     function RunScript(const AName, AArgs: string): Integer;
     procedure Log(const S: string);
+    procedure SetBusy(ABusy: Boolean);
     function PrepareConfig: Boolean;
   public
     constructor Create(AOwner: TComponent); override;
@@ -117,6 +119,12 @@ begin
   BtnLog.Caption := '刷新日志';
   BtnLog.OnClick := @LogClick;
 
+  LblBusy := TLabel.Create(Self);
+  LblBusy.Parent := P;
+  LblBusy.Left := 12;
+  LblBusy.Top := 68;
+  LblBusy.Caption := '';
+
   MemoLog := TMemo.Create(Self);
   MemoLog.Parent := Self;
   MemoLog.Align := alClient;
@@ -177,6 +185,23 @@ begin
   MemoLog.Perform(EM_SCROLLCARET, 0, 0);
 end;
 
+procedure TOHOSHelperForm.SetBusy(ABusy: Boolean);
+begin
+  BtnBuildDeploy.Enabled := not ABusy;
+  BtnBuildOnly.Enabled := not ABusy;
+  if ABusy then
+  begin
+    LblBusy.Caption := '执行中，请稍等...';
+    Screen.Cursor := crHourGlass;
+  end
+  else
+  begin
+    LblBusy.Caption := '';
+    Screen.Cursor := crDefault;
+  end;
+  Application.ProcessMessages;
+end;
+
 function TOHOSHelperForm.PrepareConfig: Boolean;
 var
   D, Bundle: string;
@@ -235,24 +260,28 @@ begin
   LblProject.Caption := '当前项目：' + D;
   MemoLog.Lines.Clear;
   Log('目标：' + TargetName);
-
-  if RunScript(BuildScriptName(TargetName), '') <> 0 then
-  begin
-    Log('Pascal 库编译失败，已停止。');
-    Exit;
+  SetBusy(True);
+  try
+    if RunScript(BuildScriptName(TargetName), '') <> 0 then
+    begin
+      Log('Pascal 库编译失败，已停止。');
+      Exit;
+    end;
+    if RunScript('build-hap.sh', '') <> 0 then
+    begin
+      Log('HAP 打包失败，已停止。');
+      Exit;
+    end;
+    if RunScript('sign.sh', '') <> 0 then
+    begin
+      Log('签名失败，已停止。');
+      Exit;
+    end;
+    RunScript('deploy.sh', TargetArg);
+    RunScript('logs.sh', TargetArg);
+  finally
+    SetBusy(False);
   end;
-  if RunScript('build-hap.sh', '') <> 0 then
-  begin
-    Log('HAP 打包失败，已停止。');
-    Exit;
-  end;
-  if RunScript('sign.sh', '') <> 0 then
-  begin
-    Log('签名失败，已停止。');
-    Exit;
-  end;
-  RunScript('deploy.sh', TargetArg);
-  RunScript('logs.sh', TargetArg);
 end;
 
 procedure TOHOSHelperForm.BuildOnlyClick(Sender: TObject);
@@ -260,9 +289,14 @@ begin
   if not PrepareConfig then Exit;
   MemoLog.Lines.Clear;
   Log('目标：' + TargetName);
-  if RunScript(BuildScriptName(TargetName), '') <> 0 then Exit;
-  if RunScript('build-hap.sh', '') <> 0 then Exit;
-  RunScript('sign.sh', '');
+  SetBusy(True);
+  try
+    if RunScript(BuildScriptName(TargetName), '') <> 0 then Exit;
+    if RunScript('build-hap.sh', '') <> 0 then Exit;
+    RunScript('sign.sh', '');
+  finally
+    SetBusy(False);
+  end;
 end;
 
 procedure TOHOSHelperForm.StartClick(Sender: TObject);

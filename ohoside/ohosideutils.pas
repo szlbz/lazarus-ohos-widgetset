@@ -84,13 +84,13 @@ begin
     Result.DevEcoDir := Ini.ReadString('Paths', 'DevEcoDir',
       'C:\Program Files\Huawei\DevEco Studio');
     Result.LazarusDir := Ini.ReadString('Paths', 'LazarusDir',
-      'C:\111\lazarus');
+      'C:\fpc\lazarus');
     Result.FpcDir := Ini.ReadString('Paths', 'FpcDir',
-      'C:\111\fpc\bin\x86_64-win64');
+      'C:\fpc\fpc\bin\x86_64-win64');
     Result.FpcSrcDir := Ini.ReadString('Paths', 'FpcSrcDir',
-      'C:\111\fpcsrc-ohos');
+      'C:\fpc\fpcsrc');
     Result.FpcUnitsDir := Ini.ReadString('Paths', 'FpcUnitsDir',
-      'C:\111\fpc-ohos\units');
+      'C:\fpc\fpc\units');
     Result.OhosNativeDir := Ini.ReadString('Paths', 'OhosNativeDir',
       'C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native');
     Result.BashPath := Ini.ReadString('Paths', 'BashPath', '');
@@ -154,13 +154,13 @@ begin
     Ini.Free;
   end;
   if Existing(S) then
-    Exit(UnixPath(S));
+    Exit(S);
 
-  { 2) 包已按用户要求移到 C:\111\ccr\ohoside，模板跟随包目录。
+  { 2) 默认模板目录跟随 C:\fpc 下的包目录。
       用 lpk 自身路径推导：本单元编译产物在 <pkg>/lib/...，源文件在 <pkg>/。
       这里直接用固定的包目录（用户明确指定的位置），避免依赖 IDE 宏展开和
       ParamStr(0)（后者在部分启动方式下不是 IDE exe 路径）。 }
-  S := 'C:/111/ccr/ohoside/templates';
+  S := 'C:/fpc/ccr/ohoside/templates';
   if Existing(S) then
     Exit(S);
 end;
