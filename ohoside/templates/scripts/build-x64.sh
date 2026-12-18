@@ -9,14 +9,14 @@ TOOLS_PREFIX="$PROJECT_DIR\\scripts\\ohos-tools\\x86_64-ohos-"
 
 PP="$FPC_SRC_DIR_UNIX/compiler/ppcrossx64.exe"
 U="$FPC_UNITS_DIR/x86_64-ohos"
-OUT="$LAZARUS_DIR/lcl/units/x86_64-ohos"
+OUT="$LAZARUS_DIR/ohos-units/x86_64-ohos"
 OUTDIR="$PROJECT_DIR_UNIX/hap/entry/libs/x86_64"
 mkdir -p "$OUTDIR"
+mkdir -p "$OUT"
 cd "$PROJECT_DIR_UNIX" || exit 1
 
 "$PP" -Px86_64 -Tohos -n -Mobjfpc -Sh -Sc -Sg -S2 -O2 -fPIC \
   -XP"$TOOLS_PREFIX" \
-  -k-z -knotext \
   -FR"$FPC_DIR/fpcres.exe" \
   -FU"$OUT" \
   -Fu. \
@@ -35,6 +35,8 @@ cd "$PROJECT_DIR_UNIX" || exit 1
   -Fi"$LAZARUS_DIR/components/virtualtreeview/include/intf/ohos" \
   -Fu"$PROJECT_DIR/lazreport" \
   -Fu"$PROJECT_DIR/lazreport/addons/LrBarcodesEx" \
+  -Fu"$PROJECT_DIR/lazreport/addons/lrFclPDFExport" \
+  -Fu"$PROJECT_DIR/lazreport/addons/lrOfdExport" \
   -Fu"$LAZARUS_DIR/components/lazutils" \
   -Fu"$LAZARUS_DIR/components/freetype" \
   -Fu"$LAZARUS_DIR/components/lazcontrols" \
@@ -80,7 +82,6 @@ cd "$PROJECT_DIR_UNIX" || exit 1
 RC=$?
 echo "FPC_EXIT=$RC"
 if [ "$RC" -eq 0 ] && [ -f liblclapp.so ]; then
-  python clear-textrel.py liblclapp.so 2>/dev/null || python3 clear-textrel.py liblclapp.so 2>/dev/null || true
   cp -f liblclapp.so "$OUTDIR/" && echo "COPIED to $OUTDIR"
   if [ -f "$PROJECT_DIR/sqlite-build/x64/libsqlite3.so" ]; then
     cp -f "$PROJECT_DIR/sqlite-build/x64/libsqlite3.so" "$OUTDIR/"
