@@ -136,6 +136,7 @@ begin
   WasMissing := not FileExistsUTF8(
     Dir + PathDelim + 'scripts' + PathDelim + 'build-hap.sh');
   if not EnsureProjectExtras(Dir, KindOf(Dir)) then Exit;
+  OHOSNewProjectDisplayName := '';
   FHandledFor := Dir;
   if WasMissing then
     MessageDlg('OHOS 应用', '工程已保存，HAP 骨架与构建脚本已生成在：' +

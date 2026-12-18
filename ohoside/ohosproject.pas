@@ -47,6 +47,7 @@ type
   TOHOSAppDescriptorBase = class(TProjectDescriptor)
   private
     FAppName: string;
+    FDisplayName: string;
     FBundleName: string;
     function SanitizeName(const S: string): string;
     procedure ForceLibraryOptions(AProject: TLazProject);
@@ -106,6 +107,7 @@ begin
     pfUseDefaultCompilerOptions];
   DefaultExt := '.pas';
   FAppName := 'OHOSApp1';
+  FDisplayName := 'LCL Demo';
   { 包名默认沿用当前已配置值：签名 profile 与包名是绑定的，随手改成别的
     包名会导致安装时 verify signature failed。想改包名可以在这里改，
     但需要同时准备匹配的签名 profile。 }
@@ -162,6 +164,13 @@ begin
     S := 'com.example.' + LowerCase(FAppName);
   FBundleName := S;
 
+  S := FDisplayName;
+  if not InputQuery('OHOS 应用', '应用显示名称（安装后桌面显示，可中文）：', S) then Exit;
+  S := Trim(S);
+  if S = '' then S := 'LCL Demo';
+  FDisplayName := S;
+
+  OHOSNewProjectDisplayName := FDisplayName;
   C := LoadToolConfig;
   C.BundleName := FBundleName;
   SaveToolConfig(C);

@@ -44,6 +44,9 @@ var
   { 本次会话通过向导新建工程时由描述符设置。finalizer 落盘补文件时用它
     决定拷"必须项"还是"必须项 + 示例项"。 }
   OHOSNewProjectKind: TOHOSProjectKind = opkDemo;
+  { 新建工程向导里用户填写的应用显示名称（安装后桌面图标下显示的文字），
+    模板复制时替换 @APP_DISPLAY_NAME@；空串回退为 LCL Demo。 }
+  OHOSNewProjectDisplayName: string = '';
 
 function OHOSideConfigFile: string;
 function LoadToolConfig: TOHOSToolConfig;
@@ -187,11 +190,20 @@ function ReplaceTokens(const S, AProjectDir, ABundle: string;
     Result := StringReplace(Result, AToken, AValue, [rfReplaceAll]);
   end;
 
+  function JsonEscape(const S: string): string;
+  begin
+    Result := StringReplace(S, '\', '\\', [rfReplaceAll]);
+    Result := StringReplace(Result, '"', '\"', [rfReplaceAll]);
+  end;
+
 var
-  Hdc: string;
+  Hdc, AppTitle: string;
 begin
   Result := S;
   Hdc := WinPath(C.DevEcoDir) + '/sdk/default/openharmony/toolchains/hdc.exe';
+  AppTitle := Trim(OHOSNewProjectDisplayName);
+  if AppTitle = '' then AppTitle := 'LCL Demo';
+  Rep('@APP_DISPLAY_NAME@', JsonEscape(AppTitle));
   Rep('@BUNDLE_NAME@', ABundle);
   Rep('@PROJECTDIR_UNIX@', UnixPath(AProjectDir));
   Rep('@PROJECTDIR_WIN@', WinPath(AProjectDir));
