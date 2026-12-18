@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "lclohos",
+  "version": "1.0.0",
+  "description": "LCL CustomDrawn demo on OpenHarmony",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}
