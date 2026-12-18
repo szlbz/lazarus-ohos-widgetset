@@ -1160,6 +1160,9 @@ end;
 
 procedure TCDWidgetSet.AppProcessMessages;
 begin
+  { Execute methods queued by TThread.Synchronize() on the main thread.
+    Without this, a worker thread calling Synchronize() blocks forever. }
+  CheckSynchronize();
   { Events arrive on the ArkTS/NAPI thread and are queued by the app shell.
     Drain them here on the LCL thread to keep all LCL calls single-threaded. }
   if Assigned(OHOSProcessExternalEvents) then
