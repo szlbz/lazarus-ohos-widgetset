@@ -11,8 +11,8 @@ NATIVE_DIR="${OHOS_NATIVE_DIR:-/c/Program Files/Huawei/DevEco Studio/sdk/default
 OBJCOPY="$NATIVE_DIR/llvm/bin/llvm-objcopy.exe"
 RE="$NATIVE_DIR/llvm/bin/llvm-readelf.exe"
 
-LAZ_UNITS="${LAZARUS_DIR_UNIX:-/c/111/lazarus}/lcl/units/x86_64-ohos"
-FPC_UNITS="${FPC_UNITS_DIR_UNIX:-/c/111/fpc-ohos/units}/x86_64-ohos"
+LAZ_UNITS="${LAZARUS_DIR_UNIX:-/c/fpc/lazarus}/ohos-units/x86_64-ohos"
+FPC_UNITS="${FPC_UNITS_DIR_UNIX:-/c/fpc/fpc/units}/x86_64-ohos"
 DIRS=(
   "$LAZ_UNITS"
   "$FPC_UNITS/rtl"
