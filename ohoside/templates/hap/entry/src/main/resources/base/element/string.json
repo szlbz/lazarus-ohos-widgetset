@@ -10,7 +10,7 @@
     },
     {
       "name": "entry_ability_label",
-      "value": "LCL Demo"
+      "value": "@APP_DISPLAY_NAME@"
     }
   ]
 }

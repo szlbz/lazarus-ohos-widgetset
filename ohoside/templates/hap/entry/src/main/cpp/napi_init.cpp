@@ -38,10 +38,12 @@ extern "C" {
     int OHOS_LCL_Stop(void);
     int OHOS_LCL_SetFilesDir(const char* dir);
     int OHOS_LCL_SetKeyboardHook(void* proc);
+    int OHOS_LCL_SetSaveHook(void* proc);
     int OHOS_LCL_SetDensity(double density);
     int OHOS_LCL_Text(const char* utf8, int len);
     int OHOS_LCL_SetText(const char* utf8, int len);
     int OHOS_LCL_SetSel(int selStart, int selEnd);
+    int OHOS_LCL_ClipOp(int op);
     int OHOS_LCL_Key(int key);
     int OHOS_LCL_InputDone(void);
 }
@@ -63,6 +65,7 @@ enum LclPointerAction {
 // soft keyboard overlay.
 void InputSetVisible(int want, int x, int y, int w, int h, int font, int multi,
                      const char* text);
+void SaveRequested(const char* name);
 
 void OnSurfaceCreatedCB(OH_NativeXComponent* component, void* window)
 {
@@ -71,6 +74,7 @@ void OnSurfaceCreatedCB(OH_NativeXComponent* component, void* window)
     LOGI("surface size: %{public}llu x %{public}llu",
          (unsigned long long)gWidth, (unsigned long long)gHeight);
     OHOS_LCL_SetKeyboardHook(reinterpret_cast<void*>(&InputSetVisible));
+    OHOS_LCL_SetSaveHook(reinterpret_cast<void*>(&SaveRequested));
     int rc = OHOS_LCL_Start(window, static_cast<int>(gWidth), static_cast<int>(gHeight));
     LOGI("OHOS_LCL_Start rc=%{public}d", rc);
 }
@@ -209,6 +213,71 @@ void InputSetVisible(int want, int x, int y, int w, int h, int font, int multi,
     napi_call_threadsafe_function(gInputSink, req, napi_tsfn_nonblocking);
 }
 
+// ---------------------------------------------------------------------------
+// PDF/OFD 导出完成后，Pascal 只把沙箱里的文件名交过来；ArkTS 负责弹
+// DocumentViewPicker 让用户选“文档”目录并把副本写过去。走线程安全函数
+// 是因为通知来自 LCL 的 UI 线程，而 picker 必须在 ArkTS 主线程调用。
+// ---------------------------------------------------------------------------
+struct SaveRequest {
+    std::string name;
+};
+
+napi_threadsafe_function gSaveSink = nullptr;
+
+void SaveSinkCall(napi_env env, napi_value jsCb, void* /*ctx*/, void* data)
+{
+    SaveRequest* req = static_cast<SaveRequest*>(data);
+    if (req == nullptr) {
+        return;
+    }
+    if (env != nullptr && jsCb != nullptr) {
+        napi_value argv[1];
+        napi_value undef = nullptr;
+        napi_get_undefined(env, &undef);
+        napi_create_string_utf8(env, req->name.c_str(), req->name.size(), &argv[0]);
+        napi_call_function(env, undef, jsCb, 1, argv, nullptr);
+    }
+    delete req;
+}
+
+void SaveRequested(const char* name)
+{
+    if (gSaveSink == nullptr) {
+        LOGI("save sink not ready (name=%{public}s)", name != nullptr ? name : "");
+        return;
+    }
+    SaveRequest* req = new SaveRequest();
+    req->name = name != nullptr ? name : "";
+    napi_call_threadsafe_function(gSaveSink, req, napi_tsfn_nonblocking);
+}
+
+napi_value SetSaveSink(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 1) {
+        return nullptr;
+    }
+    napi_valuetype t = napi_undefined;
+    napi_typeof(env, argv[0], &t);
+    if (t != napi_function) {
+        LOGE("setSaveSink expects a function");
+        return nullptr;
+    }
+    if (gSaveSink != nullptr) {
+        napi_release_threadsafe_function(gSaveSink, napi_tsfn_release);
+        gSaveSink = nullptr;
+    }
+    napi_value name;
+    napi_create_string_utf8(env, "lclSaveSink", NAPI_AUTO_LENGTH, &name);
+    napi_status st = napi_create_threadsafe_function(
+        env, argv[0], nullptr, name, 4, 1, nullptr, nullptr, nullptr,
+        SaveSinkCall, &gSaveSink);
+    LOGI("setSaveSink status=%{public}d", static_cast<int>(st));
+    return nullptr;
+}
+
 napi_value SetDensity(napi_env env, napi_callback_info info)
 {
     size_t argc = 1;
@@ -261,6 +330,35 @@ napi_value SetFieldText(napi_env env, napi_callback_info info)
         napi_get_value_string_utf8(env, argv[0], buf, sizeof(buf), &len);
     }
     OHOS_LCL_SetText(buf, static_cast<int>(len));
+    return nullptr;
+}
+
+// Copy / cut / paste / select-all for the focused text control.  Done on the
+// Pascal side: the text belongs to LCL, and its SelText handles UTF-8 by
+// character, so multi-byte text never gets sliced in half.
+napi_value ClipOp(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t op = 0;
+    if (argc >= 1) {
+        napi_get_value_int32(env, argv[0], &op);
+    }
+    OHOS_LCL_ClipOp(static_cast<int>(op));
+    return nullptr;
+}
+
+napi_value SendKey(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t code = 0;
+    if (argc >= 1) {
+        napi_get_value_int32(env, argv[0], &code);
+    }
+    OHOS_LCL_Key(code);
     return nullptr;
 }
 
@@ -321,6 +419,12 @@ napi_value Init(napi_env env, napi_value exports)
         napi_set_named_property(env, exports, "setInputSink", sinkFn);
     }
 
+    napi_value saveSinkFn;
+    if (napi_create_function(env, "setSaveSink", NAPI_AUTO_LENGTH, SetSaveSink,
+                             nullptr, &saveSinkFn) == napi_ok) {
+        napi_set_named_property(env, exports, "setSaveSink", saveSinkFn);
+    }
+
     napi_value fieldTextFn;
     if (napi_create_function(env, "setFieldText", NAPI_AUTO_LENGTH, SetFieldText,
                              nullptr, &fieldTextFn) == napi_ok) {
@@ -333,10 +437,22 @@ napi_value Init(napi_env env, napi_value exports)
         napi_set_named_property(env, exports, "inputDone", inputDoneFn);
     }
 
+    napi_value sendKeyFn;
+    if (napi_create_function(env, "sendKey", NAPI_AUTO_LENGTH, SendKey,
+                             nullptr, &sendKeyFn) == napi_ok) {
+        napi_set_named_property(env, exports, "sendKey", sendKeyFn);
+    }
+
     napi_value fieldSelFn;
     if (napi_create_function(env, "setFieldSelection", NAPI_AUTO_LENGTH,
                              SetFieldSelection, nullptr, &fieldSelFn) == napi_ok) {
         napi_set_named_property(env, exports, "setFieldSelection", fieldSelFn);
+    }
+
+    napi_value clipOpFn;
+    if (napi_create_function(env, "clipOp", NAPI_AUTO_LENGTH, ClipOp, nullptr,
+                             &clipOpFn) == napi_ok) {
+        napi_set_named_property(env, exports, "clipOp", clipOpFn);
     }
 
     napi_value densityFn;

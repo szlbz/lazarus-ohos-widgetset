@@ -1,10 +1,14 @@
 import hilog from '@ohos.hilog';
 import common from '@ohos.app.ability.common';
 import display from '@ohos.display';
+import picker from '@ohos.file.picker';
+import fileIo from '@ohos.file.fs';
+import promptAction from '@ohos.promptAction';
 // Force-load the NAPI module so XComponent's libraryname can find it.
 import lclbridge from 'liblclbridge.so';
 
 const INPUT_ID: string = 'lclInput';
+const ROOT_ID: string = 'lclRoot';
 
 function probeBridge(): void {
   try {
@@ -100,6 +104,30 @@ struct Index {
   // (nor Ctrl+A), so the overlay drives the system clipboard through
   // @ohos.pasteboard.  Ctrl is tracked here across the key down/up pair.
   private ctrlDown: boolean = false;
+  private shiftDown: boolean = false;
+  // Pascal 在 want=1 之后紧接着用 want=2 推来真实选区；组件挂载前控制器
+  // 调不动，所以先记下，等 want=1 的 60ms 定时器里一起应用。
+  private openSelStart: number = -1;
+  private openSelEnd: number = -1;
+
+  private resetMods(): void {
+    this.ctrlDown = false;
+    this.shiftDown = false;
+  }
+
+  // 覆盖层收起后把焦点还给页面根容器，否则硬件键盘的 Tab/空格/回车没有
+  // 接收者（XComponent 本身 focusable(false)）。
+  private focusRoot(): void {
+    setTimeout(() => {
+      if (this.inputOn) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus(ROOT_ID);
+      } catch (e) {
+      }
+    }, 60);
+  }
 
   aboutToAppear(): void {
     // Density first: the Pascal form lays its UI out in dp and starts building
@@ -107,13 +135,24 @@ struct Index {
     passDensity();
     passFilesDir(getContext(this));
 
+    // PDF/OFD 导出成功后 native 只给文件名；这里弹系统保存面板，让用户
+    // 选“文档”等用户目录，再把沙箱副本写过去。
+    lclbridge.setSaveSink((fileName: string) => {
+      this.saveReportToUser(fileName);
+    });
+
     lclbridge.setInputSink((want: number, x: number, y: number, w: number,
                             h: number, fs: number, multi: number, text: string) => {
       if (want === 0) {
         this.inputOn = false;
+        this.resetMods();
+        this.focusRoot();
         return;
       }
       if (want === 2) {
+        // 记录最新的期望选区（want=1 的挂载定时器会用到）
+        this.openSelStart = x;
+        this.openSelEnd = y;
         // "Sync only": LCL already handled a mouse click / drag / key itself
         // and now hands over the resulting text and selection.  x/y carry the
         // selection offsets (UTF-16 code units) in this mode, not coordinates.
@@ -166,16 +205,25 @@ struct Index {
       this.imulti = multi === 1;
       this.baseText = text;
       this.inputText = text;
+      this.openSelStart = -1;
+      this.openSelEnd = -1;
       this.inputOn = true;
       // Give the component a frame to appear before asking for focus.
       setTimeout(() => {
         try {
           this.getUIContext().getFocusController().requestFocus(INPUT_ID);
-          const end: number = this.inputText.length;
+          let s: number = this.inputText.length;
+          let e: number = s;
+          if (this.openSelStart >= 0) {
+            s = Math.min(this.openSelStart, this.inputText.length);
+            e = Math.min(this.openSelEnd, this.inputText.length);
+          }
+          this.appliedSelStart = s;
+          this.appliedSelEnd = e;
           if (this.imulti) {
-            this.tac.caretPosition(end);
+            this.tac.setTextSelection(s, e);
           } else {
-            this.itc.caretPosition(end);
+            this.itc.setTextSelection(s, e);
           }
         } catch (e) {
           hilog.error(0x3200, 'LclInput',
@@ -185,6 +233,70 @@ struct Index {
     });
   }
 
+  // PDF/OFD 已导出到沙箱 files 目录后由 native 通知。弹系统保存面板让用户
+  // 选“文档”目录（Picker 对接 FilePicker，无需申请权限），再把沙箱副本
+  // 写到用户选中的 URI。沙箱原文件保留不动。
+  private saveReportToUser(fileName: string): void {
+    const ctx = getContext(this) as common.UIAbilityContext;
+    const sandboxPath: string = ctx.filesDir + '/' + fileName;
+    const isPdf: boolean = fileName.endsWith('.pdf');
+    const options = new picker.DocumentSaveOptions();
+    options.newFileNames = [fileName];
+    options.fileSuffixChoices = [isPdf ? 'PDF文档|.pdf' : 'OFD文档|.ofd'];
+    try {
+      const docPicker = new picker.DocumentViewPicker(ctx);
+      docPicker.save(options).then((uris: string[]) => {
+        if (uris.length === 0) {
+          return;
+        }
+        const uri: string = uris[0];
+        hilog.info(0x3200, 'LclSave', 'picker uri: %{public}s', uri);
+        // 官方建议不要在 Picker 回调里直接操作 URI；挪到下一轮事件循环。
+        setTimeout(() => {
+          try {
+            const st = fileIo.statSync(sandboxPath);
+            hilog.info(0x3200, 'LclSave', 'sandbox size=%{public}d', st.size);
+            const src = fileIo.openSync(sandboxPath, fileIo.OpenMode.READ_ONLY);
+            let data: ArrayBuffer = new ArrayBuffer(0);
+            try {
+              data = new ArrayBuffer(st.size);
+              const got = fileIo.readSync(src.fd, data);
+              hilog.info(0x3200, 'LclSave', 'readSync=%{public}d', got);
+            } finally {
+              fileIo.closeSync(src);
+            }
+            // Picker 已预创建空文件；该机型上 READ_WRITE 打开会报 13900002，
+            // 用 CREATE|TRUNC 直接覆盖写入。
+            const file = fileIo.openSync(uri,
+              fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+            let written: number = 0;
+            try {
+              written = fileIo.writeSync(file.fd, data);
+            } finally {
+              fileIo.closeSync(file);
+            }
+            // 注意：Picker 的 file://docs URI 不支持 statSync（会报 13900002），
+            // 只以 writeSync 的返回字节数为准，不要对它再 stat。
+            hilog.info(0x3200, 'LclSave', 'wrote=%{public}d of %{public}d',
+              written, data.byteLength);
+            if (written === data.byteLength) {
+              promptAction.showToast({ message: fileName + ' 已保存到用户目录（' + written + ' 字节）' });
+            } else {
+              promptAction.showToast({ message: '写入不完整：' + written + '/' + data.byteLength });
+            }
+          } catch (e) {
+            hilog.error(0x3200, 'LclSave', 'write failed: %{public}s', JSON.stringify(e));
+            promptAction.showToast({ message: '保存失败：' + JSON.stringify(e) });
+          }
+        }, 0);
+      }).catch((e: Error) => {
+        hilog.error(0x3200, 'LclSave', 'picker failed: %{public}s', JSON.stringify(e));
+      });
+    } catch (e) {
+      hilog.error(0x3200, 'LclSave', 'picker threw: %{public}s', JSON.stringify(e));
+    }
+  }
+
   // ---- clipboard -------------------------------------------------------
   // Copy/cut/paste/select-all run on the Pascal side (lclbridge.clipOp): the
   // text belongs to LCL and its SelText is UTF-8 aware, whereas rebuilding the
@@ -192,25 +304,52 @@ struct Index {
   // silently lost edits.  The platform pasteboard is not used because this
   // device rejects writes (27787277).
 
-  /** Ctrl+A/C/X/V for both editors; everything else is left to ArkUI. */
-  private handleKey(e: KeyEvent): void {
+  /** Shift/Ctrl/Tab、剪贴板组合键与按钮激活键；返回 true 表示已消费。 */
+  private handleKey(e: KeyEvent): boolean {
+    if (e.keyCode === 2047 || e.keyCode === 2048) {
+      this.shiftDown = (e.type === 0);
+      return false;
+    }
     if (e.keyCode === 2072 || e.keyCode === 2073) {
       this.ctrlDown = (e.type === 0);
-      return;
+      return false;
     }
-    if (!this.ctrlDown || e.type !== 0) {
-      return;
+    if (e.keyCode === 2049) {
+      // ArkUI 的 TextInput 自己不吃 Tab，系统会拿它做焦点导航；这里拦下来
+      // 转发给 LCL 移动焦点（Shift+Tab 用负值表示反向）。
+      if (e.type === 0) {
+        lclbridge.sendKey(this.shiftDown ? -2049 : 2049);
+      }
+      return true;
     }
-    // 0 = select all, 1 = copy, 2 = cut, 3 = paste
-    if (e.keyCode === 2017) {
-      lclbridge.clipOp(0);
-    } else if (e.keyCode === 2019) {
-      lclbridge.clipOp(1);
-    } else if (e.keyCode === 2040) {
-      lclbridge.clipOp(2);
-    } else if (e.keyCode === 2038) {
-      lclbridge.clipOp(3);
+    // 覆盖层收起时（焦点在 Button 等非文本控件上）空格/回车激活按钮。
+    if (!this.inputOn && (e.keyCode === 2050 || e.keyCode === 2054)) {
+      if (e.type === 0) {
+        lclbridge.sendKey(e.keyCode);
+      }
+      return true;
     }
+    if (this.ctrlDown && e.type === 0) {
+      // 0 = select all, 1 = copy, 2 = cut, 3 = paste
+      if (e.keyCode === 2017) {
+        lclbridge.clipOp(0);
+        return true;
+      }
+      if (e.keyCode === 2019) {
+        lclbridge.clipOp(1);
+        return true;
+      }
+      if (e.keyCode === 2040) {
+        lclbridge.clipOp(2);
+        return true;
+      }
+      if (e.keyCode === 2038) {
+        lclbridge.clipOp(3);
+        return true;
+      }
+      // 其它 Ctrl 组合交回系统处理（例如 Ctrl+Z）。
+    }
+    return false;
   }
 
   private pushText(value: string): void {
@@ -277,7 +416,7 @@ struct Index {
           this.pushText(value);
         })
         .onKeyEvent((e: KeyEvent) => {
-          this.handleKey(e);
+          return this.handleKey(e);
         })
         // Mirror the caret / selection into the LCL control.  LCL paints the
         // text itself, so the overlay must not be the only one that knows where
@@ -334,7 +473,7 @@ struct Index {
           this.pushText(value);
         })
         .onKeyEvent((e: KeyEvent) => {
-          this.handleKey(e);
+          return this.handleKey(e);
         })
         .onTextSelectionChange((start: number, end: number) => {
           this.curSelStart = start;
@@ -349,7 +488,9 @@ struct Index {
         })
         .onSubmit(() => {
           this.inputOn = false;
+          this.resetMods();
           lclbridge.inputDone();
+          this.focusRoot();
         })
     }
   }
@@ -384,5 +525,13 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor('#FFFFFF')
+    .id(ROOT_ID)
+    .focusable(true)
+    .onAppear(() => {
+      this.focusRoot();
+    })
+    .onKeyEvent((e: KeyEvent) => {
+      return this.handleKey(e);
+    })
   }
 }

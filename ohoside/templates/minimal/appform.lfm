@@ -1,0 +1,24 @@
+object AppForm: TAppForm
+  Left = 0
+  Height = 1684
+  Top = 0
+  Width = 1153
+  BorderStyle = bsNone
+  Caption = 'OHOS 空白应用'
+  ClientHeight = 1684
+  ClientWidth = 1153
+  Color = clForm
+  LCLVersion = '4.8'
+  object LblHint: TLabel
+    Left = 0
+    Height = 60
+    Top = 0
+    Width = 1153
+    Align = alClient
+    Alignment = taCenter
+    AutoSize = False
+    Caption = 'Hello, OpenHarmony!'#13'在这里添加你自己的控件'
+    Layout = tlCenter
+    ParentColor = False
+  end
+end
