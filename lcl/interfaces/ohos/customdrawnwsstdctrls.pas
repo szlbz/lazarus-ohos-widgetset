@@ -472,6 +472,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -631,6 +632,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -1044,6 +1046,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -1670,6 +1673,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -1908,6 +1912,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -1979,6 +1984,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -2077,6 +2083,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -2206,6 +2213,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -2334,6 +2342,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;
@@ -2435,6 +2444,7 @@ var
   lCDWinControl: TCDWinControl;
 begin
   lCDWinControl := TCDWinControl(AWinControl.Handle);
+  inherited DestroyHandle(AWinControl);
   lCDWinControl.CDControl.Free;
   lCDWinControl.Free;
 end;

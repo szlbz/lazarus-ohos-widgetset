@@ -2413,10 +2413,8 @@ begin
   if not IsValidDC(DC) then Exit;
   lDestIntfImage := TLazIntfImage(lDestCanvas.Image);
 
-  if (lDestCanvas.Font = nil) or (lDestCanvas.Font.Size = 0) then
-    lFontSize := DefaultFontSize
-  else
-    lFontSize := Abs(lDestCanvas.Font.Size);
+  if (lDestCanvas.Font = nil) or (lDestCanvas.Font.Size = 0) then lFontSize := DefaultFontSize
+  else lFontSize := Abs(lDestCanvas.Font.Size);
 
   // Preparations finished, draw it using LazFreeType
 
@@ -5001,7 +4999,11 @@ begin
     if lControlHandle.CDControlInjected and (lControlHandle.CDControl <> nil) then
       TCDWinControl(lControlHandle.CDControl.Handle).IncInvalidateCount();
     lControl := lControlHandle.WinControl;
-    lControl := Forms.GetParentForm(lControl);
+    { 取控件所在的内嵌窗体（最近的 TCustomForm），不能再往上走到顶层窗体：
+      模板里 TAppForm 是挂在 TMainForm 上的内嵌子窗体，它有自己独立的窗口
+      与 Image，控件的 Invalidate 必须落到 TAppForm 的窗口上；走到 TMainForm
+      只会让它重画（它没有子控件），TAppForm 永远不会重画。 }
+    lControl := Forms.GetParentForm(lControl, False);
     // Don't use Rect in BackendInvalidateRect unless we really make the full
     // conversion of coordinates to window coordinates. Better invalidate everything
     // then too few. And anyway on each draw we send everything.
@@ -5272,92 +5274,19 @@ begin
   Result := True;
 end;
 
-{ Deliver one message to the LCL control behind AHandle. }
-function CDDeliverWindowMessage(AHandle: HWND; AMsg: Cardinal;
-  AWParam: WParam; ALParam: LParam): LResult;
+(*function TQtWidgetSet.PostMessage(Handle: HWND; Msg: Cardinal; wParam: WParam; lParam: LParam): Boolean;
 var
-  lBase: TCDBaseControl;
-  lControl: TWinControl;
-  lMsg: TLMessage;
-begin
-  Result := 0;
-  if AHandle = 0 then Exit;
-  { AHandle is the TCDBaseControl pointer (TCDWinControl or TCDForm); ask it
-    for the LCL control instead of casting between those sibling classes. }
-  lBase := TCDBaseControl(AHandle);
-  lControl := lBase.GetWinControl;
-  if lControl = nil then Exit;
-  FillChar(lMsg{%H-}, SizeOf(lMsg), 0);
-  lMsg.Msg := AMsg;
-  lMsg.WParam := AWParam;
-  lMsg.LParam := ALParam;
-  Result := DeliverMessage(lControl, lMsg);
-end;
-
-{ Run on the LCL thread: deliver every queued message. A SendMessage waiter
-  receives its result and wake-up event after the message has been handled. }
-procedure CDDrainWindowMessages;
-var
-  lItem: PCDWindowMessage;
-  lMsgResult: LResult;
-begin
-  if (CDWidgetSet = nil) or (CDWidgetSet.FMsgQueue = nil) then Exit;
-  repeat
-    lItem := nil;
-    EnterCriticalSection(CDWidgetSet.FMsgLock);
-    try
-      if CDWidgetSet.FMsgQueue.Count > 0 then
-      begin
-        lItem := PCDWindowMessage(CDWidgetSet.FMsgQueue[0]);
-        CDWidgetSet.FMsgQueue.Delete(0);
-      end;
-    finally
-      LeaveCriticalSection(CDWidgetSet.FMsgLock);
-    end;
-    if lItem = nil then Exit;
-    lMsgResult := CDDeliverWindowMessage(lItem^.Target, lItem^.Msg,
-      lItem^.WParamData, lItem^.LParamData);
-    if lItem^.DoneEvent <> nil then
-    begin
-      lItem^.MsgResult := lMsgResult;
-      RTLEventSetEvent(lItem^.DoneEvent);
-      { The waiter owns the event and the entry from here on. }
-    end
-    else
-      Dispose(lItem);
-  until False;
-end;
-
-{------------------------------------------------------------------------------
-  Function: PostMessage
-  Params:  Handle: HWND; Msg: Cardinal; wParam: WParam; lParam: LParam
-  Returns: True if the message was queued
-
-  Never blocks. The message is delivered by CDDrainWindowMessages, called
-  from TCDWidgetSet.AppProcessMessages on the LCL thread, so this is safe to
-  call from any thread.
- ------------------------------------------------------------------------------}
-function TCDWidgetSet.PostMessage(Handle: HWND; Msg: Cardinal; wParam: WParam; lParam: LParam): Boolean;
-var
-  lItem: PCDWindowMessage;
+  Widget: TQtWidget absolute Handle;
+  Event: QLCLMessageEventH;
 begin
   Result := False;
-  if (Handle = 0) or (FMsgQueue = nil) then Exit;
-  New(lItem);
-  lItem^.Target := Handle;
-  lItem^.Msg := Msg;
-  lItem^.WParamData := wParam;
-  lItem^.LParamData := lParam;
-  lItem^.DoneEvent := nil;
-  lItem^.MsgResult := 0;
-  System.EnterCriticalSection(FMsgLock);
-  try
-    FMsgQueue.Add(lItem);
-  finally
-    System.LeaveCriticalSection(FMsgLock);
+  if Handle <> 0 then
+  begin
+    Event := QLCLMessageEvent_create(QEventLCLMessage, Msg, wParam, lParam, 0);
+    QCoreApplication_postEvent(Widget.Widget, Event, 1 {high priority});
+    Result := True;
   end;
-  Result := True;
-end;
+end;*)
 
 function TCDWidgetSet.PtInRegion(RGN: HRGN; X, Y: Integer): Boolean;
 var
@@ -5778,23 +5707,7 @@ begin
   if aObject is TFPCustomFont then
   begin
     {$ifdef VerboseCDDrawing}ObjType := 'Font';{$endif}
-    { 只接受真正的 CD 字体（TLazCDCustomFont）。
 
-      TLazCanvas.AssignedFont 在画布从未选过字体时返回一个临时 TFPEmptyFont
-      （Size=0）。LCL 的 TCanvas.CreateFont 会把 SelectObject 的返回值当作
-      "旧字体句柄" 记到 FSavedFontHandle 里，之后 FontChanging / DeselectHandles
-      又通过 SelectObject(FHandle, FSavedFontHandle) 把它选回来。它不是字体：
-        * AssignFontData 会把画布字体 Size 清成 0，ExtTextOut 于是退回
-          DefaultFontSize(10pt)，整个主窗体的文字在弹过一次对话框后全部变小
-          （对话框的窗体/控件触发了这条保存-恢复路径）；
-        * 下面 TLazCDCustomFont(lFont).FTFont 的强转还会读到野指针。
-      遇到这种"空字体"就当作取消选择：保持画布当前字体不变，仅清掉 ExtraFontData
-      的关联（当前字体仍由 canvas.Font 保留，ExtTextOut 继续可用）。 }
-    if not (aObject is TLazCDCustomFont) then
-    begin
-      Result := 0;
-      Exit;
-    end;
     Result := HGDIOBJ(TLazCanvas(DC).AssignedFont);
     TLazCanvas(DC).AssignFontData(lFont); // := doesn't work and Assign() raises exceptions
     TLazCanvas(DC).AssignedFont := lFont;
@@ -5841,46 +5754,6 @@ begin
   {$ifdef VerboseCDDrawing}
     DebugLn(':<[TCDWidgetSet.SelectObject] Result=', dbghex(Result), ' ObjectType=', ObjType);
   {$endif}
-end;
-
-{------------------------------------------------------------------------------
-  Function: SendMessage
-  Params:  HandleWnd: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam
-  Returns: the message result
-
-  On the LCL thread the message is delivered immediately. From any other
-  thread it is queued and the caller blocks until the LCL thread has
-  delivered it in CDDrainWindowMessages and returned the result.
- ------------------------------------------------------------------------------}
-function TCDWidgetSet.SendMessage(HandleWnd: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): LResult;
-var
-  lItem: PCDWindowMessage;
-begin
-  Result := 0;
-  if HandleWnd = 0 then Exit;
-  if GetCurrentThreadID = FLCLThreadID then
-  begin
-    Result := CDDeliverWindowMessage(HandleWnd, Msg, WParam, LParam);
-    Exit;
-  end;
-  if FMsgQueue = nil then Exit;
-  New(lItem);
-  lItem^.Target := HandleWnd;
-  lItem^.Msg := Msg;
-  lItem^.WParamData := WParam;
-  lItem^.LParamData := LParam;
-  lItem^.DoneEvent := RTLEventCreate;
-  lItem^.MsgResult := 0;
-  System.EnterCriticalSection(FMsgLock);
-  try
-    FMsgQueue.Add(lItem);
-  finally
-    System.LeaveCriticalSection(FMsgLock);
-  end;
-  RTLEventWaitFor(lItem^.DoneEvent);
-  Result := lItem^.MsgResult;
-  RTLEventDestroy(lItem^.DoneEvent);
-  Dispose(lItem);
 end;
 
 (*function TQtWidgetSet.SendMessage(HandleWnd: HWND; Msg: Cardinal;

@@ -62,14 +62,6 @@ end;
 
 procedure TCDWidgetSet.AppInit(var ScreenInfo: TScreenInfo);
 begin
-  { Record the thread that runs the LCL. On OHOS this is the thread started by
-    OHOS_LCL_Start (BeginThread), not the thread the RTL recorded as
-    MainThreadID when the library was loaded. FPC's CheckSynchronize and
-    TThread.Synchronize use MainThreadID as the GUI-thread test, so point it
-    at the LCL thread; otherwise CheckSynchronize (called from
-    AppProcessMessages) raises EThread on this thread. }
-  FLCLThreadID := GetCurrentThreadID;
-  MainThreadID := FLCLThreadID;
   ScreenInfo.PixelsPerInchX := 96;
   ScreenInfo.PixelsPerInchY := 96;
   ScreenInfo.ColorDepth := 32;
@@ -198,6 +190,8 @@ procedure TCDWidgetSet.OHOSHandlePointer(AAction, AId: LongInt; AX, AY: Single);
 var
   CurForm: TCDNonNativeForm;
   BaseForm: TOHOSWindowInfo;
+  W: TOHOSWindowInfo;
+  P: TWinControl;
   IsPopup, lHandled: Boolean;
   X, Y, SurfX, SurfY: LongInt;
   I: Integer;
@@ -206,6 +200,29 @@ begin
   if CurForm = nil then Exit;
   X := Round(AX);
   Y := Round(AY);
+
+  { 内嵌子窗体（Parent<>nil，例如模板里的 TAppForm 挂在 TMainForm 上）在窗口
+    列表里占一项并单独合成绘制；但输入若从 lCurrentForm（主窗体）的 Children
+    开始做命中测试，主窗体自身没有子控件，事件永远到不了子窗体里的控件。
+    这里按坐标把落入可见内嵌子窗体的指针改派给该子窗体的窗口对象。 }
+  if (FOHOSWindowList <> nil) and (CurForm.LCLForm <> nil) then
+    for I := FOHOSWindowList.Count - 1 downto 0 do
+    begin
+      W := TOHOSWindowInfo(FOHOSWindowList[I]);
+      if (W = nil) or (W = CurForm) or (not W.Visible) or (W.LCLForm = nil) then
+        Continue;
+      if W.LCLForm.Parent = nil then Continue;
+      P := W.LCLForm.Parent;
+      while (P <> nil) and (not (P is TCustomForm)) do
+        P := P.Parent;
+      if P <> CurForm.LCLForm then Continue;
+      if (X >= W.DrawLeft) and (X < W.DrawLeft + W.Width) and
+         (Y >= W.DrawTop) and (Y < W.DrawTop + W.Height) then
+      begin
+        CurForm := W;
+        Break;
+      end;
+    end;
 
   { A press outside an open drop-down closes it, and that press goes no
     further - the same thing a native menu does. The generic "the press is
@@ -339,6 +356,11 @@ begin
       OHOS_MOUSE_ACTION_UP:
         CallbackMouseUp(CurForm, X, Y, mbLeft, []);
     end;
+
+  { 事件分发会改动控件状态（标题、选中、勾选、文本编辑等）并触发
+    Invalidate，但 WidgetSet 不会自动合成下一帧，必须在这里统一刷一次，
+    否则点击/输入后的画面要等下一次其它事件才会更新。 }
+  OHOSPaintAllPending;
 end;
 
 { OHOS 窗口管理：标题栏拖动 / 缩放边带 / 关闭按钮 / 点击置顶。
@@ -923,6 +945,7 @@ begin
         OHOSLogMsg('PaintErr', Format('base %s: %s', [E.ClassName, E.Message]));
     end;
     if Base.Present then Result := 1;
+    Base.PendingDraw := False;
     LogPerf('single', TFrame);
     Exit;
   end;
@@ -948,6 +971,16 @@ begin
   SetLength(lRedraw, FOHOSWindowList.Count);
   DamageValid := False;
   Damage := Rect(0, 0, 0, 0);
+
+  { Base 整幅损坏（控件级 Invalidate 落到窗体、Z 序变化等）时，下面只收集
+    各子窗体的脏矩形，Base 自身的 FullDirty 不参与，DamageValid 会保持
+    False 直接退出——表现为点击后文字/状态已更新但画面永远不刷新。
+    FullDirty 一律按整幅脏区域算，走 2b 全幅路径重画。 }
+  if Base.FullDirty then
+  begin
+    Damage := Rect(0, 0, Base.Width, Base.Height);
+    DamageValid := True;
+  end;
 
   for I := 0 to FOHOSWindowList.Count - 1 do
   begin
@@ -1001,15 +1034,8 @@ begin
     end;
   end;
 
-  { 主窗体自身的损坏矩形（LCL Invalidate）。主窗体带 FullDirty 时必须把整幅
-    屏面算进脏区域：否则在"主窗体 + 至少一个隐藏窗口"（例如主菜单弹出过一次
-    之后，下拉窗体关掉但对象仍在 FOHOSWindowList 里）时，本函数会因 DamageValid
-    为 False 走下面的"没有可见变化"提前退出，只清 PendingDraw 而不提交，且
-    FullDirty 一直留着让后续 AddDirtyRect 全部被吞 —— 主窗体从此再也不刷新，
-    表现为关闭对话框/子窗体后画面停在残影上，整个界面看起来卡死。 }
-  if Base.PendingDraw and Base.FullDirty then
-    AddDamage(Rect(0, 0, Base.Width, Base.Height))
-  else if Base.PendingDraw and Base.HasDirtyRect then
+  { 主窗体自身的损坏矩形（LCL Invalidate）。 }
+  if Base.PendingDraw and (not Base.FullDirty) and Base.HasDirtyRect then
     AddDamage(Base.DirtyRect);
 
   { 连锁：与脏区域相交但未列入重画的窗口必须跟着整块重画。 }
@@ -1168,11 +1194,6 @@ end;
 
 procedure TCDWidgetSet.AppProcessMessages;
 begin
-  { Execute methods queued by TThread.Synchronize() on the main thread.
-    Without this, a worker thread calling Synchronize() blocks forever. }
-  CheckSynchronize();
-  { Deliver PostMessage / cross-thread SendMessage requests. }
-  CDDrainWindowMessages;
   { Events arrive on the ArkTS/NAPI thread and are queued by the app shell.
     Drain them here on the LCL thread to keep all LCL calls single-threaded. }
   if Assigned(OHOSProcessExternalEvents) then
@@ -1381,27 +1402,14 @@ begin
     SW_RESTORE, SW_SHOWNORMAL:
       begin
         Result := True;
-        if lForm = nil then
-        begin
-          WI.Maximized := False;
-          Exit;
-        end;
-        { 只有"确实处于最大化"的窗口才需要还原成 Restored*。
-
-          原先这里只要 RestoredWidth > 0 就无脑 SetBounds(Restored*)。
-          但 TCustomForm.AfterConstruction 会为每个新建窗体记录一次
-          Restored*，普通对话框（InputBox 等）创建时还没算位置，记录下来的
-          是 (0,0,W,H)；而 TCustomForm.Show 每次都会调用
-          ShowWindow(Handle, SW_SHOWNORMAL)，于是所有新弹出的对话框刚
-          摆好的屏幕居中坐标立刻被这个分支改回 (0,0)，表现为弹窗总是贴在
-          左上角。非最大化窗口的 SW_SHOWNORMAL 不应改动位置/尺寸。 }
-        if WI.Maximized then
-        begin
-          WI.Maximized := False;
-          if (lForm.RestoredWidth > 0) and (lForm.RestoredHeight > 0) then
-            lForm.SetBounds(lForm.RestoredLeft, lForm.RestoredTop,
-              lForm.RestoredWidth, lForm.RestoredHeight);
-        end;
+        WI.Maximized := False;
+        if lForm = nil then Exit;
+        { Restored* is what the LCL recorded before the window went maximized
+          (TCustomForm.SetRestoredBounds). Zero means "never maximized", in
+          which case there is nothing to restore. }
+        if (lForm.RestoredWidth > 0) and (lForm.RestoredHeight > 0) then
+          lForm.SetBounds(lForm.RestoredLeft, lForm.RestoredTop,
+            lForm.RestoredWidth, lForm.RestoredHeight);
       end;
 
     SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNA:

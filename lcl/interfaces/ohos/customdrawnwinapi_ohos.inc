@@ -210,7 +210,7 @@ begin
     if lObject is TCDWinControl then
     begin
       lCDW := TCDWinControl(lObject);
-      lForm := Forms.GetParentForm(lCDW.WinControl);
+      lForm := Forms.GetParentForm(lCDW.WinControl, False);
       if lForm <> nil then
         WI := OHOSFindWindowInfo(Pointer(lForm.Handle));
     end;
